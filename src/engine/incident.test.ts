@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { fixtureLevel } from "./fixture";
-import { readClue, scoreIncident, startIncident, takeAction } from "./incident";
+import { actionEffect, answerDiagnosis, answerPrevention, isDebriefDone, readClue, scoreIncident, startIncident, takeAction, type IncidentState } from "./incident";
 import { parseLevel } from "./level";
 
 const level = parseLevel(fixtureLevel);
@@ -88,28 +88,134 @@ describe("takeAction", () => {
   });
 });
 
-describe("scoreIncident", () => {
-  it("gives full marks for a fast, clean fix", () => {
-    let state = readClue(level, startIncident(level), "big-files");
-    state = takeAction(level, state, "rotate-logs");
-    expect(scoreIncident(level, state)).toEqual({ total: 100, resolved: 50, speed: 30, precision: 20, stars: 3 });
+describe("multi-step fixes", () => {
+  const steps = parseLevel({
+    ...fixtureLevel,
+    actions: [
+      ...fixtureLevel.actions.filter((a) => a.outcome !== "fixes"),
+      { id: "fence", label: "Fence", minutes: 1, outcome: "helps", health: 5, feedback: "Fenced.", why: "First." },
+      { id: "scale", label: "Scale", minutes: 1, outcome: "helps", health: 5, feedback: "Scaled.", why: "Capacity." },
+      {
+        id: "promote",
+        label: "Promote",
+        minutes: 1,
+        outcome: "helps",
+        health: 10,
+        feedback: "Promoted.",
+        why: "Safe now.",
+        needs: ["fence"],
+        otherwise: { outcome: "harms", health: -20, feedback: "Two primaries.", why: "Fence first." },
+      },
+    ],
+    resolvedWhen: [["fence", "scale", "promote"]],
   });
 
-  it("takes points off for slow work and wrong moves", () => {
+  it("resolves once every action in a set is taken, in any order", () => {
+    let state = startIncident(steps);
+    state = takeAction(steps, state, "scale");
+    state = takeAction(steps, state, "fence");
+    expect(state.status).toBe("active");
+    state = takeAction(steps, state, "promote");
+    expect(state.status).toBe("resolved");
+  });
+
+  it("uses the otherwise effect when an action comes before what it needs", () => {
+    let state = takeAction(steps, startIncident(steps), "promote");
+    expect(state.health).toBe(60 - 2 - 20);
+    expect(actionEffect(steps, state, "promote").outcome).toBe("harms");
+    expect(state.events.at(-1)?.text).toBe("Promote: Two primaries.");
+    state = takeAction(steps, state, "fence");
+    // Judged by what came before it, so it stays a mistake in the record.
+    expect(actionEffect(steps, state, "promote").outcome).toBe("harms");
+  });
+
+  it("counts an early action as a miss but still lets the player recover", () => {
+    let state = takeAction(steps, startIncident(steps), "promote");
+    state = takeAction(steps, state, "fence");
+    state = takeAction(steps, state, "scale");
+    expect(state.status).toBe("resolved");
+    state = answerPrevention(steps, answerDiagnosis(steps, state, "logs"), ["rotate", "alert-rate"]);
+    expect(scoreIncident(steps, state).precision).toBe(5);
+  });
+
+  it("checks that sets and needs name real actions", () => {
+    expect(() => parseLevel({ ...fixtureLevel, resolvedWhen: [["restart", "nope"]] })).toThrow(/resolvedWhen.0: unknown action "nope"/);
+    const needy = structuredClone(fixtureLevel);
+    needy.actions[0].needs = ["restart"];
+    expect(() => parseLevel(needy)).toThrow(/"restart" is not another action[\s\S]*say what happens when this is done too early/);
+  });
+});
+
+describe("debrief", () => {
+  const resolved = () => takeAction(level, startIncident(level), "rotate-logs");
+
+  it("waits until the incident is over", () => {
+    const open = startIncident(level);
+    expect(answerDiagnosis(level, open, "logs")).toBe(open);
+  });
+
+  it("takes one diagnosis, then the prevention picks", () => {
+    let state = answerDiagnosis(level, resolved(), "db");
+    expect(state.diagnosis).toBe("db");
+    expect(answerDiagnosis(level, state, "logs").diagnosis).toBe("db");
+    expect(isDebriefDone(state)).toBe(false);
+    state = answerPrevention(level, state, ["rotate", "bigger-disk"]);
+    expect(state.prevention).toEqual(["rotate", "bigger-disk"]);
+    expect(isDebriefDone(state)).toBe(true);
+  });
+
+  it("asks for the diagnosis before prevention", () => {
+    const state = resolved();
+    expect(answerPrevention(level, state, ["rotate", "alert-rate"])).toBe(state);
+  });
+
+  it("needs exactly the number of picks the level asks for", () => {
+    const state = answerDiagnosis(level, resolved(), "logs");
+    expect(() => answerPrevention(level, state, ["rotate"])).toThrow(/exactly 2/);
+    expect(() => answerPrevention(level, state, ["rotate", "rotate"])).toThrow(/exactly 2/);
+  });
+
+  it("throws on unknown answers", () => {
+    expect(() => answerDiagnosis(level, resolved(), "nope")).toThrow(/Unknown diagnosis "nope"/);
+    const state = answerDiagnosis(level, resolved(), "logs");
+    expect(() => answerPrevention(level, state, ["rotate", "nope"])).toThrow(/Unknown prevention "nope"/);
+  });
+});
+
+describe("scoreIncident", () => {
+  const debrief = (state: IncidentState, diagnosis: string, prevention: string[]) =>
+    answerPrevention(level, answerDiagnosis(level, state, diagnosis), prevention);
+
+  it("gives full marks for a fast, clean fix and the right answers", () => {
+    let state = readClue(level, startIncident(level), "big-files");
+    state = takeAction(level, state, "rotate-logs");
+    state = debrief(state, "logs", ["rotate", "alert-rate"]);
+    expect(scoreIncident(level, state)).toEqual({ total: 100, resolved: 30, speed: 20, precision: 10, diagnosis: 25, prevention: 15, stars: 3 });
+  });
+
+  it("takes points off for slow work, wrong moves and wrong answers", () => {
     let state = startIncident(level);
     state = readClue(level, state, "disk-graph");
     state = readClue(level, state, "big-files");
     state = takeAction(level, state, "restart");
     state = takeAction(level, state, "rotate-logs");
-    // 12 minutes against a par of 10, and one wasted action.
-    expect(scoreIncident(level, state)).toEqual({ total: 84, resolved: 50, speed: 24, precision: 10, stars: 2 });
+    state = debrief(state, "db", ["rotate", "bigger-disk"]);
+    // 12 minutes against a par of 10, one wasted action, the wrong cause and one of two fixes.
+    expect(scoreIncident(level, state)).toEqual({ total: 59, resolved: 30, speed: 16, precision: 5, diagnosis: 0, prevention: 8, stars: 1 });
   });
 
-  it("scores zero while the incident is open or after it goes down", () => {
+  it("can't reach three stars by fixing it without understanding it", () => {
+    const state = debrief(takeAction(level, startIncident(level), "rotate-logs"), "tmp", ["rotate", "alert-rate"]);
+    expect(scoreIncident(level, state).stars).toBe(2);
+  });
+
+  it("scores nothing for the response once it goes down, but still counts the debrief", () => {
     expect(scoreIncident(level, startIncident(level)).total).toBe(0);
     let down = takeAction(level, startIncident(level), "delete-db");
     down = takeAction(level, down, "restart");
     expect(down.status).toBe("down");
-    expect(scoreIncident(level, down)).toEqual({ total: 0, resolved: 0, speed: 0, precision: 0, stars: 0 });
+    expect(scoreIncident(level, down)).toMatchObject({ total: 0, stars: 0 });
+    down = debrief(down, "logs", ["rotate", "alert-rate"]);
+    expect(scoreIncident(level, down)).toEqual({ total: 40, resolved: 0, speed: 0, precision: 0, diagnosis: 25, prevention: 15, stars: 0 });
   });
 });

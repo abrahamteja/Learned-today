@@ -1,0 +1,262 @@
+{
+  "id": "infra-cache-stampede",
+  "zone": "infra",
+  "tier": "intermediate",
+  "title": "Cache stampede",
+  "alert": {
+    "title": "catalog: 31% of product pages failing, database CPU 100%",
+    "severity": "critical",
+    "summary": "Product pages are timing out across the site. It started at exactly 09:00."
+  },
+  "briefing": "Product pages read from Redis first. On a miss, the catalog service queries Postgres (about 300 ms on its own), then stores the result in Redis for an hour. Normally 99% of reads come from the cache, and the site serves about 4,000 product pages a second.",
+  "startingHealth": 50,
+  "healthLossPerMinute": 4,
+  "parMinutes": 9,
+  "clues": [
+    {
+      "id": "hit-rate",
+      "kind": "metric",
+      "title": "Cache hit rate and size",
+      "minutes": 1,
+      "lines": [
+        "         hit rate   product keys",
+        "08:55    99.2%      412,000",
+        "09:00     0.4%            0",
+        "09:12     3.1%        9,800"
+      ],
+      "insight": "At 09:00 the cache went from 412,000 product keys to none. Almost every request is now a miss, so Postgres gets about 4,000 queries a second instead of 40. And it's barely refilling: 9,800 keys in 12 minutes."
+    },
+    {
+      "id": "cron",
+      "kind": "config",
+      "title": "Scheduled jobs for the catalog",
+      "command": "crontab -l -u catalog",
+      "minutes": 1,
+      "lines": [
+        "# 09:00 daily: refresh prices, then clear cached products",
+        "0 9 * * *  refresh-prices && redis-cli --scan --pattern 'product:*' | xargs redis-cli DEL",
+        "# changed Dec 15. Was: refresh-prices --changed-only | xargs redis-cli DEL"
+      ],
+      "insight": "Every morning a job refreshes prices and then clears cached products so pages show the new ones. Until yesterday it only cleared the few hundred products whose price changed. Since yesterday's edit it deletes all 412,000 at once, so every request misses at the same moment. This is a 'cold cache'."
+    },
+    {
+      "id": "db",
+      "kind": "metric",
+      "title": "Postgres health",
+      "minutes": 1,
+      "lines": [
+        "CPU                    100%     (normal 25%)",
+        "Queries running        480      (normal 12)",
+        "Product query time     p50 7.8 s (normal 300 ms)"
+      ],
+      "insight": "A query that takes 300 ms on its own takes 7.8 seconds when 480 run at once, because they fight over CPU. And many of those 480 are the same query: lots of people asking for the same popular products at the same moment."
+    },
+    {
+      "id": "logs",
+      "kind": "log",
+      "title": "Catalog service log",
+      "minutes": 1,
+      "lines": [
+        "09:12:41 WARN  cache miss product:88213, querying db",
+        "09:12:41 WARN  cache miss product:88213, querying db",
+        "09:12:41 WARN  cache miss product:88213, querying db",
+        "09:12:46 ERROR product:88213 query cancelled: statement timeout (5s)",
+        "(product:88213 missed 1,940 times in the last minute)"
+      ],
+      "insight": "1,940 requests in one minute each ran the same database query for the same product, the most popular one on the home page. Only one of them needed to; the rest could have waited for its answer. That's a cache stampede."
+    },
+    {
+      "id": "timeouts",
+      "kind": "config",
+      "title": "Catalog service settings",
+      "command": "cat catalog/config.yaml",
+      "minutes": 1,
+      "lines": [
+        "db:",
+        "  statement_timeout: 5s",
+        "cache:",
+        "  ttl: 3600s",
+        "  coalesce_misses: false   # one query per key; others wait for it"
+      ],
+      "insight": "Queries now take about 7.8 seconds, but the database cancels them at 5. A cancelled query never stores its result in the cache, so the work is wasted and the cache can't refill. The system has trapped itself: slow database, so timeouts, so empty cache, so slow database. Notice the coalesce_misses setting, too."
+    },
+    {
+      "id": "redis",
+      "kind": "shell",
+      "title": "Redis health",
+      "command": "redis-cli info | grep -E 'used_memory_human|maxmemory_human|evicted_keys'",
+      "minutes": 1,
+      "lines": [
+        "used_memory_human:1.2G",
+        "maxmemory_human:8.0G",
+        "evicted_keys:0"
+      ],
+      "insight": "Redis itself is fine: plenty of room, and it hasn't evicted anything. The keys aren't missing because Redis threw them away; something deleted them."
+    },
+    {
+      "id": "traffic",
+      "kind": "metric",
+      "title": "Product page requests",
+      "minutes": 1,
+      "lines": ["4,100 a second (a normal Tuesday is 3,900 to 4,300)"],
+      "insight": "Normal traffic. The load on the site didn't change; the share of it reaching the database did."
+    }
+  ],
+  "actions": [
+    {
+      "id": "restart",
+      "label": "Restart the catalog service",
+      "minutes": 2,
+      "outcome": "nothing",
+      "health": 0,
+      "feedback": "It comes back to the same empty cache and the same wall of misses.",
+      "why": "Nothing inside the catalog service is broken. The cache is empty and the database is swamped, and a restart changes neither."
+    },
+    {
+      "id": "scale",
+      "label": "Scale the catalog service from 20 to 40 pods",
+      "minutes": 3,
+      "outcome": "harms",
+      "health": -15,
+      "feedback": "Twice as many pods send twice as many identical queries. Postgres slows further, to 12 seconds a query.",
+      "why": "The bottleneck is the database. More pods means more requests reaching it at once."
+    },
+    {
+      "id": "flush",
+      "label": "Restart Redis to clear out any bad state",
+      "minutes": 2,
+      "outcome": "harms",
+      "health": -15,
+      "feedback": "The 9,800 keys that had made it back are gone too, and the hit rate falls to zero.",
+      "why": "Redis was healthy. Restarting it threw away the little progress the cache had made."
+    },
+    {
+      "id": "bigger-db",
+      "label": "Fail Postgres over to a bigger server",
+      "minutes": 6,
+      "outcome": "harms",
+      "health": -10,
+      "feedback": "Every connection drops for 40 seconds during the switch. Afterwards the bigger server is also at 100% CPU, just with more queries running.",
+      "why": "4,000 identical queries a second will swamp any size of database. The problem is how many queries there are, not how big the server is."
+    },
+    {
+      "id": "longer-timeout",
+      "label": "Raise the query timeout from 5 to 15 seconds",
+      "minutes": 2,
+      "outcome": "helps",
+      "health": 10,
+      "feedback": "Queries now finish and their results reach the cache. The hit rate creeps up to 30% in five minutes, but people wait 8 seconds for a page and many leave.",
+      "why": "Letting queries finish breaks the loop, because results finally get cached. But it does nothing to cut the load, and people get very slow pages in the meantime."
+    },
+    {
+      "id": "shed-load",
+      "label": "Let only 200 cache-miss queries run at once and show a 'try again' page to the rest",
+      "minutes": 2,
+      "outcome": "helps",
+      "health": 20,
+      "feedback": "Postgres falls to 70% CPU, queries finish in 400 ms and start filling the cache. Some visitors see the retry page for a few minutes.",
+      "why": "Capping how much work reaches the database protects it, so the work that does run finishes and gets cached. This is load shedding: failing some requests quickly beats failing all of them slowly."
+    },
+    {
+      "id": "coalesce",
+      "label": "Set coalesce_misses: true and roll it out",
+      "minutes": 3,
+      "outcome": "fixes",
+      "health": 45,
+      "feedback": "Now each missing product triggers one query while other requests for it wait for that answer. Queries to Postgres drop from 4,000 a second to about 60, each finishes in 300 ms, and the hit rate is back above 95% within four minutes.",
+      "why": "Coalescing (also called single-flight) turns 1,940 identical misses into one query. That breaks the loop at its source: the database gets a sensible amount of work, finishes it in time, and the cache refills."
+    }
+  ],
+  "diagnosis": {
+    "question": "Why did product pages fail?",
+    "options": [
+      {
+        "id": "stampede",
+        "text": "Yesterday's change made the 09:00 job delete every cached product at once. Thousands of requests for the same products all hit Postgres together, queries slowed past the 5 second timeout, and cancelled queries never refilled the cache",
+        "correct": true,
+        "why": "The cron change, the keys dropping to zero at 09:00, 1,940 misses for one product, and 7.8 s queries against a 5 s timeout tell the whole story."
+      },
+      {
+        "id": "eviction",
+        "text": "Redis ran out of memory and evicted the keys",
+        "why": "Redis used 1.2 of its 8 GB and evicted nothing. The keys were deleted on purpose by the job."
+      },
+      {
+        "id": "traffic",
+        "text": "A traffic spike at 09:00 overloaded the site",
+        "why": "Traffic was normal for a Tuesday."
+      },
+      {
+        "id": "needs-index",
+        "text": "The product query is missing an index",
+        "why": "It takes 300 ms on its own, which is fine for an occasional cache miss. It's slow because hundreds of copies run at once."
+      }
+    ]
+  },
+  "prevention": {
+    "question": "Which two changes would stop this happening again?",
+    "pick": 2,
+    "options": [
+      {
+        "id": "targeted",
+        "text": "Clear or refresh only the products whose price changed, in the background, instead of deleting everything",
+        "correct": true,
+        "why": "Removes the trigger: the cache stays warm, and changed products are updated rather than left empty."
+      },
+      {
+        "id": "coalesce-jitter",
+        "text": "Coalesce misses for the same key, and add random jitter to cache expiry times",
+        "correct": true,
+        "why": "Even when many keys go missing, each one costs one query, and keys don't all expire in the same second."
+      },
+      {
+        "id": "long-ttl",
+        "text": "Raise the cache time to 24 hours",
+        "why": "A longer cache time doesn't help when a job deletes the keys. And when keys do expire together, the stampede is the same."
+      },
+      {
+        "id": "double-db",
+        "text": "Double the size of the database",
+        "why": "Identical queries in the thousands will swamp any size of server, and you'd pay for it every month."
+      },
+      {
+        "id": "move-job",
+        "text": "Move the job to 3 AM, when traffic is low",
+        "why": "A smaller stampede is still a stampede. As traffic grows it will fail at 3 AM instead, when fewer people are awake to notice."
+      }
+    ]
+  },
+  "rootCause": {
+    "summary": "A Dec 15 change made the 09:00 price job delete all 412,000 cached products instead of only the changed ones. With the cache empty, every popular product was requested from Postgres by thousands of visitors at once. Queries slowed past the 5 second timeout, cancelled queries never refilled the cache, and the system stayed stuck.",
+    "keyPoints": [
+      "the job deleted every cached product at once",
+      "many identical queries hit the database together",
+      "queries timed out so the cache never refilled",
+      "a feedback loop kept it broken"
+    ]
+  },
+  "concepts": [
+    {
+      "term": "Cache stampede",
+      "body": "When a popular key is missing, every request for it misses at the same time and they all do the same expensive work together. The database sees a wall of identical queries, slows down, and that makes the stampede last longer. Also called a thundering herd."
+    },
+    {
+      "term": "Request coalescing",
+      "body": "Let the first request for a missing key do the work while the others wait for its result. 1,940 misses become one query. Go's singleflight package is the classic example; many caching libraries have it built in."
+    },
+    {
+      "term": "Jitter and early refresh",
+      "body": "Add randomness to expiry times (say an hour, give or take 10%) so keys don't all expire together, and refresh popular keys in the background shortly before they expire, so nobody ever sees a miss."
+    },
+    {
+      "term": "Self-sustaining failures",
+      "body": "Some failures keep going after the trigger is gone. Here, slow queries caused timeouts, timeouts stopped the cache filling, and an empty cache kept queries slow. To escape, break the loop: cut the load or make the work succeed, even if it means failing some requests on purpose."
+    }
+  ],
+  "commands": [
+    { "command": "redis-cli info stats", "does": "Hits, misses and evictions since Redis started." },
+    { "command": "redis-cli --scan --pattern 'product:*' | head", "does": "List keys matching a pattern without blocking Redis, unlike KEYS." },
+    { "command": "SELECT wait_event_type, count(*) FROM pg_stat_activity WHERE state = 'active' GROUP BY 1;", "does": "What the database's running queries are waiting on." }
+  ],
+  "lesson": "An empty cache in front of a busy database is an outage waiting to happen. Never clear a whole cache at once, and make sure a thousand misses for one key cost one query, not a thousand."
+}

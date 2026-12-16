@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { LevelBadge } from "@/components/Progress";
 import { getZone, zones } from "@/content/zones";
 import { TIERS } from "@/lib/types";
 
@@ -53,7 +54,10 @@ export default async function ZonePage({ params }: PageProps<"/zones/[zone]">) {
                         </span>
                       )}
                     </div>
-                    <p className="mt-1 text-sm text-gray-400">{level.teaches}</p>
+                    <div className="mt-1 flex items-end justify-between gap-3">
+                      <p className="text-sm text-gray-400">{level.teaches}</p>
+                      {level.status === "playable" && <LevelBadge id={level.id} />}
+                    </div>
                   </>
                 );
                 return (

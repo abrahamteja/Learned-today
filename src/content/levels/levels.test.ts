@@ -22,22 +22,46 @@ describe("level files", () => {
 });
 
 describe("every level", () => {
-  it("can still be fixed after reading every clue", async () => {
+  it("can still be fixed after reading every clue, by taking the helpful actions and then a fix", async () => {
     const { readClue, startIncident, takeAction } = await import("@/engine/incident");
     for (const level of levels) {
       let state = startIncident(level);
       for (const clue of level.clues) state = readClue(level, state, clue.id);
       expect(state.status, `${level.id}: down before any action`).toBe("active");
-      const fix = level.actions.find((a) => a.outcome === "fixes");
-      state = takeAction(level, state, fix!.id);
-      expect(state.status, `${level.id}: the fix should still land`).toBe("resolved");
+      for (const action of level.actions.filter((a) => a.outcome === "helps")) state = takeAction(level, state, action.id);
+      const fix = level.actions.filter((a) => a.outcome === "fixes").sort((a, b) => a.minutes - b.minutes)[0];
+      if (fix) state = takeAction(level, state, fix.id);
+      expect(state.status, `${level.id}: should be resolved`).toBe("resolved");
     }
   });
 
-  it("has a par time the fix can beat", () => {
+  it("has a par time the quickest fix can beat", () => {
     for (const level of levels) {
-      const fastest = Math.min(...level.actions.filter((a) => a.outcome === "fixes").map((a) => a.minutes));
-      expect(fastest, level.id).toBeLessThanOrEqual(level.parMinutes);
+      const minutes = (id: string) => level.actions.find((a) => a.id === id)!.minutes;
+      const options = [
+        ...level.actions.filter((a) => a.outcome === "fixes").map((a) => a.minutes),
+        ...level.resolvedWhen.map((set) => set.reduce((sum, id) => sum + minutes(id), 0)),
+      ];
+      expect(Math.min(...options), level.id).toBeLessThanOrEqual(level.parMinutes);
+    }
+  });
+
+  it("can't be fixed by an action that does nothing or makes it worse", () => {
+    for (const level of levels) {
+      for (const set of level.resolvedWhen) {
+        for (const id of set) {
+          const action = level.actions.find((a) => a.id === id)!;
+          expect(["helps", "fixes"], `${level.id}: ${id}`).toContain(action.outcome);
+        }
+      }
+    }
+  });
+
+  it("has a clue for every right answer to point at, and wrong answers worth considering", () => {
+    for (const level of levels) {
+      expect(level.clues.length, level.id).toBeGreaterThanOrEqual(6);
+      expect(level.actions.filter((a) => a.outcome === "nothing" || a.outcome === "harms").length, level.id).toBeGreaterThanOrEqual(2);
+      expect(level.diagnosis.options.length, level.id).toBeGreaterThanOrEqual(4);
     }
   });
 });

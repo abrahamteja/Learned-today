@@ -1,4 +1,4 @@
-import type { Zone } from "@/lib/types";
+import type { LevelSummary, Zone } from "@/lib/types";
 
 // The level map. Each level becomes playable once its incident file exists;
 // until then it shows as planned so the map doubles as the roadmap.
@@ -8,14 +8,14 @@ export const zones: Zone[] = [
     name: "Infrastructure",
     tagline: "Keep the servers, databases and deploys alive.",
     levels: [
-      { id: "infra-disk-full", title: "Disk full at 3 AM", tier: "novice", teaches: "Log levels, log rotation and disk alerts", status: "playable" },
-      { id: "infra-memory-leak", title: "The slow climb", tier: "novice", teaches: "Spotting a memory leak and rolling back", status: "playable" },
-      { id: "infra-bad-deploy", title: "It worked in staging", tier: "novice", teaches: "Rolling back a bad deploy", status: "playable" },
-      { id: "infra-slow-query", title: "Checkout is slow", tier: "intermediate", teaches: "Finding a missing database index", status: "planned" },
-      { id: "infra-cache-stampede", title: "Cache stampede", tier: "intermediate", teaches: "Cache expiry, locking and warm-up", status: "planned" },
-      { id: "infra-queue-backlog", title: "The queue that never drains", tier: "intermediate", teaches: "Consumers, retries and dead-letter queues", status: "planned" },
-      { id: "infra-cascading-failure", title: "One timeout takes down five services", tier: "expert", teaches: "Timeouts, circuit breakers and load shedding", status: "planned" },
-      { id: "infra-region-outage", title: "A whole region goes dark", tier: "expert", teaches: "Failover, DNS and data replication", status: "planned" },
+      { id: "infra-disk-full", title: "Disk full at 3 AM", tier: "novice", teaches: "Reading df and du, log levels, log rotation and deleted-but-open files", status: "playable" },
+      { id: "infra-memory-leak", title: "The slow climb", tier: "novice", teaches: "OOMKilled, exit code 137 and finding a memory leak", status: "playable" },
+      { id: "infra-bad-deploy", title: "It worked in staging", tier: "novice", teaches: "Stack traces, slicing errors and rolling back a release", status: "playable" },
+      { id: "infra-slow-query", title: "Checkout is slow", tier: "intermediate", teaches: "EXPLAIN, indexes and connection pool exhaustion", status: "playable" },
+      { id: "infra-cache-stampede", title: "Cache stampede", tier: "intermediate", teaches: "Cold caches, stampedes and request coalescing", status: "playable" },
+      { id: "infra-queue-backlog", title: "The queue that never drains", tier: "intermediate", teaches: "Poison messages, bounded retries and dead-letter queues", status: "playable" },
+      { id: "infra-cascading-failure", title: "One timeout takes down five services", tier: "expert", teaches: "Timeouts, circuit breakers and retry storms", status: "playable" },
+      { id: "infra-region-outage", title: "A whole region goes dark", tier: "expert", teaches: "Failover, replication, RTO and RPO, and split brain", status: "playable" },
     ],
   },
   {
@@ -52,4 +52,18 @@ export const zones: Zone[] = [
 
 export function getZone(id: string): Zone | undefined {
   return zones.find((zone) => zone.id === id);
+}
+
+/** Every playable level, in the order the map lists them. */
+export function playableLevels(): (LevelSummary & { zoneName: string })[] {
+  return zones.flatMap((zone) =>
+    zone.levels.filter((level) => level.status === "playable").map((level) => ({ ...level, zoneName: zone.name })),
+  );
+}
+
+/** The playable level after this one on the map, if there is one. */
+export function nextPlayableLevel(id: string): LevelSummary | undefined {
+  const all = playableLevels();
+  const index = all.findIndex((level) => level.id === id);
+  return index === -1 ? undefined : all[index + 1];
 }

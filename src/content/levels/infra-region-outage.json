@@ -1,0 +1,277 @@
+{
+  "id": "infra-region-outage",
+  "zone": "infra",
+  "tier": "expert",
+  "title": "A whole region goes dark",
+  "alert": {
+    "title": "us-east-1: 94% of requests failing",
+    "severity": "critical",
+    "summary": "Most of the site is down for everyone. The cloud provider's status page says 'increased error rates in us-east-1'."
+  },
+  "briefing": "Everything runs in us-east-1, spread over 3 availability zones (separate data centres). A warm standby waits in us-west-2: app servers at 10% of full size, and a Postgres replica kept up to date by asynchronous replication. You're the incident commander. It's 10:24.",
+  "startingHealth": 55,
+  "healthLossPerMinute": 3,
+  "parMinutes": 15,
+  "clues": [
+    {
+      "id": "status",
+      "kind": "note",
+      "title": "Cloud provider status page",
+      "minutes": 1,
+      "lines": [
+        "10:02 Investigating increased error rates and latency for compute and databases in US-EAST-1.",
+        "10:19 We've identified a power problem in one availability zone (use1-az4) and network congestion between zones.",
+        "      We don't have an estimated time to recovery yet."
+      ],
+      "insight": "'No estimated time to recovery' is the key phrase. Big regional problems usually take one to several hours to fix, but nobody will promise. Your decision is whether waiting costs more than failing over, which has costs of its own."
+    },
+    {
+      "id": "primary",
+      "kind": "metric",
+      "title": "Primary database",
+      "minutes": 1,
+      "lines": [
+        "Primary (us-east-1, zone use1-az4):  unreachable since 10:01:40",
+        "Same-region standby (zone use1-az2): automatic failover stuck for 22 min, 'waiting for storage'"
+      ],
+      "insight": "The database's standby in another zone normally takes over in about a minute, automatically. It's stuck because the storage problem reaches it too. Spreading over zones protects you from one machine or one data centre failing cleanly, not from a messy problem across the whole region."
+    },
+    {
+      "id": "replica",
+      "kind": "shell",
+      "title": "The us-west-2 replica",
+      "command": "psql -h db.usw2 -c \"SELECT pg_is_in_recovery(), pg_last_xact_replay_timestamp(), now() - pg_last_xact_replay_timestamp() AS lag;\"",
+      "minutes": 2,
+      "lines": [
+        " pg_is_in_recovery | pg_last_xact_replay_timestamp |   lag",
+        "-------------------+-------------------------------+-----------",
+        " t                 | 10:01:38                      | 00:22:41",
+        "(the primary's last write before it went dark: 10:01:40)"
+      ],
+      "insight": "The replica is still in recovery, meaning it's a read-only copy. Its last applied change is from 10:01:38, two seconds before the primary vanished. The 22 minute 'lag' is just time passing since then; the data it's actually missing is about 2 seconds of writes. With asynchronous replication, failing over can lose the newest writes. How much you can afford to lose is your RPO."
+    },
+    {
+      "id": "runbook",
+      "kind": "note",
+      "title": "Region failover runbook (last practised 14 months ago)",
+      "minutes": 1,
+      "lines": [
+        "1. Fence the old primary so it can never accept writes again",
+        "2. Scale us-west-2 app servers to full size",
+        "3. Promote the us-west-2 replica to primary",
+        "4. Point api.example.com at us-west-2",
+        "Targets: back up within 30 minutes (RTO). Lose at most 1 minute of data (RPO)."
+      ],
+      "insight": "RTO is how long you can afford to be down; RPO is how much recent data you can afford to lose. This failover fits both. The order matters: if the old primary comes back and takes writes while the new one does too, you have two databases with diverging data (split brain). That's far worse than a few more minutes of downtime."
+    },
+    {
+      "id": "west-capacity",
+      "kind": "metric",
+      "title": "us-west-2 capacity",
+      "minutes": 1,
+      "lines": [
+        "App servers running:    12   (us-east-1 normally runs 120)",
+        "Auto scaling maximum:   40   ← limit",
+        "Account limit in us-west-2: 150 servers"
+      ],
+      "insight": "The standby is 10% of full size, and its auto scaling stops at 40. Sending all traffic there without raising that limit puts the full load on a third of the servers it needs: you'd move the outage, not end it. The 14-month-old runbook doesn't mention this limit."
+    },
+    {
+      "id": "dns",
+      "kind": "shell",
+      "title": "The API's DNS record",
+      "command": "dig +noall +answer api.example.com",
+      "minutes": 1,
+      "lines": ["api.example.com.  60  IN  CNAME  api-use1.example.com."],
+      "insight": "60 is the TTL in seconds: how long resolvers may cache this answer. A change reaches most users within a minute or two. If it were 86400 (a day), some users would keep going to the dead region for a day after you switched."
+    },
+    {
+      "id": "impact",
+      "kind": "note",
+      "title": "Business impact",
+      "minutes": 1,
+      "lines": [
+        "Revenue lost while down: about $40,000 a minute",
+        "Writes in the 2 seconds before the primary vanished: about 30 orders"
+      ],
+      "insight": "Put numbers on both sides. Waiting an unknown time costs $40,000 a minute. Failing over costs about 30 orders that may need fixing by hand, plus 10 to 15 minutes of work. That's usually an easy call, but only if you've thought about it before you're in the middle of it."
+    },
+    {
+      "id": "cdn",
+      "kind": "metric",
+      "title": "CDN dashboard",
+      "minutes": 1,
+      "lines": [
+        "Served from CDN cache: 91% of static files",
+        "Errors from origin (us-east-1): 94%"
+      ],
+      "insight": "The CDN is healthy and is still serving cached images and pages. It's the origin behind it, in us-east-1, that's failing. Nothing to change here, and purging it would make things worse."
+    }
+  ],
+  "actions": [
+    {
+      "id": "wait",
+      "label": "Wait for the provider to fix it",
+      "minutes": 10,
+      "outcome": "nothing",
+      "health": 0,
+      "feedback": "Ten minutes later the status page says: 'We continue to work towards recovery.' Still no estimate.",
+      "why": "Waiting is a decision too, and these ten minutes cost about $400,000. Decide before an incident how long you'll wait before failing over, then stick to it."
+    },
+    {
+      "id": "restart-east",
+      "label": "Restart the app servers in us-east-1",
+      "minutes": 4,
+      "outcome": "nothing",
+      "health": 0,
+      "feedback": "A third of them can't start at all: their zone has no power. The rest start and still can't reach the database.",
+      "why": "The app servers aren't the problem. The region they depend on is."
+    },
+    {
+      "id": "sync-replication",
+      "label": "Switch replication to synchronous so the failover loses nothing",
+      "minutes": 2,
+      "outcome": "nothing",
+      "health": 0,
+      "feedback": "There's nothing to switch: the primary is unreachable, so it can't send the replica anything.",
+      "why": "Synchronous replication is a choice made before an outage: every write waits until the replica has it, which costs speed on every write and loses nothing on failover. It can't rescue writes that never left the primary."
+    },
+    {
+      "id": "purge-cdn",
+      "label": "Purge the CDN cache",
+      "minutes": 2,
+      "outcome": "harms",
+      "health": -15,
+      "feedback": "Every request now goes to the failing origin, including the images and pages the CDN was still serving.",
+      "why": "The CDN was quietly keeping part of the site up. Purging it removed one of the few things still working."
+    },
+    {
+      "id": "fence",
+      "label": "Fence the us-east-1 primary: block its network access and revoke the app's credentials for it",
+      "minutes": 2,
+      "outcome": "helps",
+      "health": 5,
+      "feedback": "Even if the old primary comes back, nothing can write to it now.",
+      "why": "Fencing comes first in any failover: guarantee there can only ever be one primary, then promote a new one."
+    },
+    {
+      "id": "scale-west",
+      "label": "Raise us-west-2's auto scaling limit to 140 and scale to 120 app servers",
+      "minutes": 5,
+      "outcome": "helps",
+      "health": 10,
+      "feedback": "Servers launch over five minutes. us-west-2 can now take full traffic.",
+      "why": "A warm standby only helps if it can grow to full size before the traffic arrives. Raise the limit before you send any traffic."
+    },
+    {
+      "id": "promote",
+      "label": "Promote the us-west-2 replica and point api.example.com at us-west-2",
+      "minutes": 3,
+      "outcome": "helps",
+      "health": 20,
+      "feedback": "The replica becomes the primary and DNS moves. Within two minutes, most traffic is served from us-west-2. Around 30 orders from the last two seconds before the outage need checking by hand.",
+      "why": "This is the step that brings the site back, and it's safe because the old primary is fenced and the new region has the capacity.",
+      "needs": ["fence", "scale-west"],
+      "otherwise": {
+        "outcome": "harms",
+        "health": -25,
+        "feedback": "Traffic moves before us-west-2 is ready. If the old primary isn't fenced, it comes back at 10:41 and accepts writes from servers still in us-east-1: you now have two primaries with different orders. If us-west-2 isn't scaled, a dozen servers take 120 servers' load and fall over.",
+        "why": "The runbook's order exists for a reason. Promoting before fencing risks split brain, which can take days to untangle. Promoting before scaling just moves the outage to a new region."
+      }
+    }
+  ],
+  "resolvedWhen": [["fence", "scale-west", "promote"]],
+  "diagnosis": {
+    "question": "Why did the whole site go down, even though it runs across three data centres?",
+    "options": [
+      {
+        "id": "one-region",
+        "text": "Everything critical, including the database and its standby, depended on one region. When one zone lost power and the network between zones failed at the same time, the in-region standby got stuck, and nothing could move the site out of the region automatically",
+        "correct": true,
+        "why": "The status page, the stuck same-region standby and the manual runbook all show it: three zones protected against one zone failing, not against a problem across the region."
+      },
+      {
+        "id": "deploy",
+        "text": "A bad release this morning",
+        "why": "Nothing was released, and the provider confirmed a power and network problem."
+      },
+      {
+        "id": "cdn",
+        "text": "The CDN failed",
+        "why": "The CDN is up and serving 91% of static files from cache. The origin behind it is what's failing."
+      },
+      {
+        "id": "small-db",
+        "text": "The database server was too small for the traffic",
+        "why": "Size had nothing to do with it. The database was unreachable."
+      }
+    ]
+  },
+  "prevention": {
+    "question": "Which two changes would make the next regional outage short and calm?",
+    "pick": 2,
+    "options": [
+      {
+        "id": "practise",
+        "text": "Practise the region failover every quarter, and update the runbook and standby limits each time",
+        "correct": true,
+        "why": "The runbook was 14 months old and missed the scaling limit. Teams that practise fail over in minutes because the surprises were found on a calm day."
+      },
+      {
+        "id": "decide-early",
+        "text": "Agree in advance when to fail over (for example, 15 minutes down with no recovery estimate) and who makes the call",
+        "correct": true,
+        "why": "In real regional outages, most of the delay is deciding. A trigger agreed in advance removes the debate."
+      },
+      {
+        "id": "switch-cloud",
+        "text": "Move everything to a different cloud provider",
+        "why": "Every provider has regional outages. The fix is designing for one, not changing vendors."
+      },
+      {
+        "id": "long-ttl",
+        "text": "Raise DNS TTLs to 24 hours to cut lookups",
+        "why": "Then a failover would take up to a day to reach some users."
+      },
+      {
+        "id": "active-active",
+        "text": "Run every service fully active in two regions, starting this month",
+        "why": "Active-active is a big project with its own hard problems, such as two regions accepting conflicting writes. It may be right for some services long-term, but it isn't the cheapest next step."
+      }
+    ]
+  },
+  "rootCause": {
+    "summary": "A power failure in one us-east-1 zone, combined with network trouble between zones, took down the primary database and left its same-region standby stuck. Everything critical lived in that one region, and the way out, a manual failover to us-west-2, hadn't been practised in 14 months and missed that the standby couldn't scale to full size.",
+    "keyPoints": [
+      "a regional problem took out the primary and its standby",
+      "everything critical depended on one region",
+      "failover was manual and unpractised",
+      "the standby region couldn't scale to full size without changes"
+    ]
+  },
+  "concepts": [
+    {
+      "term": "RTO and RPO",
+      "body": "RTO (recovery time objective) is how long you can be down. RPO (recovery point objective) is how much recent data you can afford to lose. They drive the design: synchronous replication buys an RPO of zero but slows every write; a warm standby buys a shorter RTO but costs money while it sits idle."
+    },
+    {
+      "term": "Asynchronous replication",
+      "body": "The primary confirms a write before the replica has it, so the replica is always slightly behind. It's fast, but a failover can lose the newest writes. Synchronous replication waits for the replica first: nothing lost, but every write is slower."
+    },
+    {
+      "term": "Fencing and split brain",
+      "body": "Before promoting a new primary, make sure the old one can never take writes again: cut its network, revoke credentials or shut it down. Two primaries taking writes split your data into two histories, which can take days to merge."
+    },
+    {
+      "term": "DNS TTL",
+      "body": "How long resolvers may cache a DNS answer. Records you might need to change during a failover should have short TTLs (30 to 60 seconds) so the change takes effect quickly."
+    }
+  ],
+  "commands": [
+    { "command": "dig +noall +answer api.example.com", "does": "The current DNS answer and its TTL." },
+    { "command": "SELECT now() - pg_last_xact_replay_timestamp();", "does": "How far behind a Postgres replica is." },
+    { "command": "SELECT pg_promote();", "does": "Turn a Postgres replica into a primary." },
+    { "command": "aws autoscaling update-auto-scaling-group --auto-scaling-group-name web-usw2 --max-size 140 --desired-capacity 120", "does": "Raise a scaling limit and grow the group now." }
+  ],
+  "lesson": "Redundancy inside one region doesn't survive a regional problem. Decide when you'll fail over before you need to, practise it, and always fence the old primary before promoting a new one."
+}
