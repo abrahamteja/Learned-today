@@ -1,0 +1,280 @@
+{
+  "id": "infra-slow-query",
+  "zone": "infra",
+  "tier": "intermediate",
+  "title": "Checkout is slow",
+  "alert": {
+    "title": "checkout: p99 latency 4.2 s (target 800 ms)",
+    "severity": "high",
+    "summary": "Checkout pages are slow and some time out. It has been getting worse for hours as evening traffic builds."
+  },
+  "briefing": "Checkout is a Node service on 12 pods, backed by PostgreSQL 16. The orders table holds 48 million rows. Each pod keeps a pool of 20 database connections. It's 18:30.",
+  "startingHealth": 50,
+  "healthLossPerMinute": 3,
+  "parMinutes": 12,
+  "clues": [
+    {
+      "id": "latency",
+      "kind": "metric",
+      "title": "Checkout latency, last 6 hours",
+      "minutes": 1,
+      "lines": [
+        "         p50      p95      p99",
+        "12:00   120 ms   310 ms   520 ms",
+        "16:00   180 ms   900 ms   1.6 s",
+        "18:30   640 ms   3.1 s    4.2 s",
+        "Started rising at 13:05."
+      ],
+      "insight": "p50 is the typical request; p99 is the slowest 1 in 100. p99 rose first, then everything else followed: some requests got very slow, and as traffic grew, ordinary requests started queuing behind them. 13:05 is the moment to explain."
+    },
+    {
+      "id": "trace",
+      "kind": "trace",
+      "title": "One slow request, step by step",
+      "minutes": 2,
+      "lines": [
+        "POST /checkout/confirm               3,980 ms",
+        "├─ auth.verify                          12 ms",
+        "├─ db pool: wait for a connection    1,710 ms",
+        "├─ db: SELECT * FROM orders          2,140 ms",
+        "│      WHERE customer_id = $1 AND status = 'pending'",
+        "└─ payments.authorize                  104 ms"
+      ],
+      "insight": "A trace shows where one request spent its time. Two things dominate: one query that takes 2.1 seconds, and 1.7 seconds waiting just to get a database connection. The waiting is a symptom: every connection is busy running slow queries, so everyone else queues."
+    },
+    {
+      "id": "top-queries",
+      "kind": "shell",
+      "title": "Which queries use the most database time?",
+      "command": "psql -c \"SELECT calls, round(mean_exec_time) AS ms, query FROM pg_stat_statements ORDER BY total_exec_time DESC LIMIT 3\"",
+      "minutes": 1,
+      "lines": [
+        " calls  |  ms  | query",
+        "--------+------+----------------------------------------------------------",
+        "  91204 | 2093 | SELECT * FROM orders WHERE customer_id = $1 AND status = $2",
+        " 412880 |    2 | SELECT * FROM carts WHERE id = $1",
+        "  91198 |    3 | INSERT INTO payments (...) VALUES (...)"
+      ],
+      "insight": "pg_stat_statements adds up time for each kind of query. One query is nearly all of the database's work: 91,000 calls at about 2 seconds each. The cart lookup runs four times as often but takes 2 ms, because it looks rows up by id, which is indexed."
+    },
+    {
+      "id": "explain",
+      "kind": "shell",
+      "title": "How Postgres runs the slow query",
+      "command": "EXPLAIN ANALYZE SELECT * FROM orders WHERE customer_id = 8812 AND status = 'pending';",
+      "minutes": 2,
+      "lines": [
+        "Seq Scan on orders  (cost=0.00..1293811.00 rows=3 width=212)",
+        "                    (actual time=1408.2..2087.6 rows=2 loops=1)",
+        "  Filter: ((customer_id = 8812) AND (status = 'pending'))",
+        "  Rows Removed by Filter: 48210337",
+        "Execution Time: 2087.9 ms"
+      ],
+      "insight": "EXPLAIN ANALYZE runs a query and shows the plan the database chose. Seq Scan means it read the whole table: 48 million rows checked to return 2. With an index on customer_id, Postgres could jump straight to this customer's few rows in well under a millisecond."
+    },
+    {
+      "id": "indexes",
+      "kind": "shell",
+      "title": "Indexes on the orders table",
+      "command": "psql -c '\\d orders'   (indexes section)",
+      "minutes": 1,
+      "lines": [
+        "Indexes:",
+        "    \"orders_pkey\" PRIMARY KEY, btree (id)",
+        "    \"orders_created_at_idx\" btree (created_at)"
+      ],
+      "insight": "Only id and created_at are indexed. Nothing helps find rows by customer_id. An index is a sorted copy of one or more columns with pointers back to the rows, like the index at the back of a book."
+    },
+    {
+      "id": "release",
+      "kind": "note",
+      "title": "Today's releases",
+      "minutes": 1,
+      "lines": [
+        "13:02  checkout v5.9.0: 'Show your pending orders on the confirm page'",
+        "       new query: orders by customer_id and status",
+        "       database migration: none",
+        "       behind feature flag checkout.pending_orders_panel (ON for everyone)"
+      ],
+      "insight": "The new feature added a new kind of query at 13:02, three minutes before latency started rising, and shipped no migration, so nobody added the index it needs. In staging, with 2,000 orders, reading the whole table takes a millisecond, which is why nobody noticed. Note the feature flag: you can switch this feature off without a release."
+    },
+    {
+      "id": "db-health",
+      "kind": "metric",
+      "title": "Database health",
+      "minutes": 1,
+      "lines": [
+        "CPU                  97%   (normal 35%)",
+        "Active connections   240 / 240 allowed",
+        "Disk reads           1.9 GB/s (normal 80 MB/s)"
+      ],
+      "insight": "The database is flat out, reading the same huge table over and over. All 240 connections (12 pods × 20) are in use, so new requests wait for one. More connections would just mean more full-table reads fighting over the same CPU and disk."
+    },
+    {
+      "id": "payments",
+      "kind": "metric",
+      "title": "Payment provider latency",
+      "minutes": 1,
+      "lines": ["p99 110 ms, error rate 0.02%: both normal"],
+      "insight": "Third-party providers are a common culprit, but this one is fine, and the trace showed only 104 ms spent there."
+    }
+  ],
+  "actions": [
+    {
+      "id": "restart",
+      "label": "Restart the checkout pods",
+      "minutes": 2,
+      "outcome": "nothing",
+      "health": 0,
+      "feedback": "Latency dips for about 40 seconds, then climbs straight back.",
+      "why": "Restarting clears the queue of waiting requests, but the same slow query fills every connection again within seconds."
+    },
+    {
+      "id": "bigger-pool",
+      "label": "Raise each pod's connection pool from 20 to 50",
+      "minutes": 2,
+      "outcome": "harms",
+      "health": -15,
+      "feedback": "Database CPU pins at 100% and even the fast cart lookups slow down.",
+      "why": "When the database itself is the bottleneck, more connections mean more slow queries running at once, all fighting over the same CPU and disk. Size a pool for what the database can do, not for how many requests are waiting."
+    },
+    {
+      "id": "scale-pods",
+      "label": "Scale checkout from 12 to 24 pods",
+      "minutes": 3,
+      "outcome": "harms",
+      "health": -15,
+      "feedback": "Twelve new pods each open 20 connections to a database that's already full. New pods fail to connect and their requests error out.",
+      "why": "The app pods aren't the bottleneck. Every extra pod brings more connections to the one thing that's overloaded."
+    },
+    {
+      "id": "flag-off",
+      "label": "Switch off the checkout.pending_orders_panel feature flag",
+      "minutes": 1,
+      "outcome": "helps",
+      "health": 30,
+      "feedback": "The slow query stops within seconds. Database CPU falls to 40% and p99 recovers to 600 ms. Product wants the panel back tonight, though, and it can't return until the query is fast.",
+      "why": "Switching off the feature that sends the bad query is the fastest mitigation there is: one minute, no release, easy to reverse. It stops the damage but doesn't fix the query."
+    },
+    {
+      "id": "rollback",
+      "label": "Roll back checkout to v5.8.3",
+      "minutes": 4,
+      "outcome": "helps",
+      "health": 25,
+      "feedback": "The new query disappears along with everything else in today's release, and latency recovers. The panel still needs its index before it can come back.",
+      "why": "Rolling back works, but it's slower than a flag and throws away the rest of the release. When a flag covers exactly the broken feature, use the flag."
+    },
+    {
+      "id": "index-blocking",
+      "label": "Run CREATE INDEX ON orders (customer_id, status)",
+      "minutes": 2,
+      "outcome": "harms",
+      "health": -25,
+      "feedback": "New orders stop saving: every insert into orders waits behind the index build. After two minutes of failed checkouts you cancel it.",
+      "why": "A plain CREATE INDEX in Postgres blocks writes to the table until it finishes, which on a busy 48-million-row table means an outage. CREATE INDEX CONCURRENTLY builds it without blocking writes."
+    },
+    {
+      "id": "index-concurrently",
+      "label": "Run CREATE INDEX CONCURRENTLY ON orders (customer_id, status)",
+      "minutes": 7,
+      "outcome": "fixes",
+      "health": 45,
+      "feedback": "The build takes 7 minutes while orders keep saving. Then the query drops from 2 seconds to 0.4 ms, database CPU falls to 30%, and p99 settles at 480 ms. The panel can come back.",
+      "why": "The index lets Postgres find a customer's pending orders directly instead of reading every row. CONCURRENTLY takes longer and works harder, but it never blocks writes. If you switched the flag off first, it builds with the database calm and customers unaffected."
+    }
+  ],
+  "diagnosis": {
+    "question": "Why did checkout get slow?",
+    "options": [
+      {
+        "id": "missing-index",
+        "text": "v5.9.0 added a query on orders by customer_id and status with no index, so every call read all 48 million rows. Those slow queries tied up every database connection, and other requests queued behind them",
+        "correct": true,
+        "why": "pg_stat_statements, EXPLAIN's Seq Scan, the missing index, the 13:02 release and the pool wait in the trace all fit together."
+      },
+      {
+        "id": "small-pool",
+        "text": "The connection pool is too small for evening traffic",
+        "why": "Connections were all busy because each query took 2 seconds. With the index, the same 20 per pod are plenty."
+      },
+      {
+        "id": "payments",
+        "text": "The payment provider slowed down",
+        "why": "Its p99 is a normal 110 ms, and only 104 ms of the slow trace was spent there."
+      },
+      {
+        "id": "small-db",
+        "text": "The database server is too small and needs more CPU",
+        "why": "CPU is at 97% because of full-table reads. A bigger server would read 48 million rows somewhat faster, which is still thousands of times slower than using an index."
+      }
+    ]
+  },
+  "prevention": {
+    "question": "Which two changes would stop the next missing index reaching customers?",
+    "pick": 2,
+    "options": [
+      {
+        "id": "explain-in-ci",
+        "text": "Check new queries with EXPLAIN against a production-sized copy of the data before release, and fail on full scans of big tables",
+        "correct": true,
+        "why": "The bug was invisible on 2,000 rows and obvious on 48 million. Testing against realistic data sizes catches it before release."
+      },
+      {
+        "id": "ramp-flag",
+        "text": "Turn new features on for 5% of users first and watch database time before going to 100%",
+        "correct": true,
+        "why": "At 5% the extra load would have shown up on the database graphs as a warning, not an outage."
+      },
+      {
+        "id": "pool-100",
+        "text": "Raise every pod's pool to 100 connections",
+        "why": "More connections to an overloaded database make it worse, as you saw."
+      },
+      {
+        "id": "index-everything",
+        "text": "Add an index on every column of every table",
+        "why": "Each index slows every write and uses disk. Index the columns your queries actually filter and sort by."
+      },
+      {
+        "id": "cache-orders",
+        "text": "Cache the whole orders table in the app's memory",
+        "why": "48 million rows don't belong in an app's memory, and the copy would go stale. The query only needed an index."
+      }
+    ]
+  },
+  "rootCause": {
+    "summary": "Release v5.9.0 added a query that finds a customer's pending orders, without an index to support it. Postgres read all 48 million rows on every call, taking about 2 seconds. Those queries held every database connection, so all checkout requests queued, and it got worse as evening traffic rose.",
+    "keyPoints": [
+      "a new query shipped without an index",
+      "each call scanned the whole orders table",
+      "slow queries used up all database connections",
+      "it was invisible in staging's small data"
+    ]
+  },
+  "concepts": [
+    {
+      "term": "Database indexes",
+      "body": "A B-tree index keeps a column's values sorted with pointers to their rows, so finding a value takes a few steps instead of reading every row. An index on (customer_id, status) answers 'this customer's pending orders' directly. Indexes cost disk and slow writes slightly, so add them for real queries."
+    },
+    {
+      "term": "EXPLAIN ANALYZE",
+      "body": "Shows the plan the database chose and how long each step took. Watch for Seq Scan on large tables, and for 'Rows Removed by Filter' far bigger than the rows returned."
+    },
+    {
+      "term": "Connection pool exhaustion",
+      "body": "Each app pod holds a fixed number of database connections. When queries get slow, every connection stays busy and new requests wait for one, so even fast queries become slow. The fix is to make the slow queries fast, not to add connections."
+    },
+    {
+      "term": "Percentiles (p50, p99)",
+      "body": "p50 is the median request; p99 is the slowest 1 in 100. Averages hide pain: a 200 ms average can hide 1 in 100 people waiting 4 seconds. Targets are usually set on p95 or p99."
+    }
+  ],
+  "commands": [
+    { "command": "EXPLAIN (ANALYZE, BUFFERS) SELECT ...;", "does": "Run a query and show its plan, timing and how much data it read." },
+    { "command": "CREATE INDEX CONCURRENTLY orders_customer_status_idx ON orders (customer_id, status);", "does": "Build an index without blocking writes to the table." },
+    { "command": "SELECT calls, mean_exec_time, query FROM pg_stat_statements ORDER BY total_exec_time DESC LIMIT 5;", "does": "The queries using the most database time." },
+    { "command": "SELECT state, count(*) FROM pg_stat_activity GROUP BY state;", "does": "How many connections are active, idle or stuck in a transaction." }
+  ],
+  "lesson": "When a database is slow, find the query eating its time, EXPLAIN it, and look for full scans of big tables. Switch the feature off first, then build the index with CONCURRENTLY."
+}

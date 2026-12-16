@@ -42,4 +42,27 @@ describe("parseLevel", () => {
     input.id = "Disk Full";
     expect(() => parseLevel(input)).toThrow(/lowercase letters, digits and dashes/);
   });
+
+  it("needs exactly one right diagnosis", () => {
+    const input = clone();
+    input.diagnosis.options[1].correct = true;
+    expect(() => parseLevel(input)).toThrow(/diagnosis.options: exactly one answer must be correct, found 2/);
+  });
+
+  it("needs as many right prevention answers as it asks for, and at least one wrong one", () => {
+    const input = clone();
+    input.prevention.pick = 1;
+    expect(() => parseLevel(input)).toThrow(/pick is 1 but 2 answers are correct/);
+    const all = clone();
+    all.prevention.pick = 3;
+    all.prevention.options[2].correct = true;
+    expect(() => parseLevel(all)).toThrow(/pick must leave at least one wrong answer/);
+  });
+
+  it("needs an insight on every clue and a reason on every action", () => {
+    const input = clone() as Record<string, unknown> & typeof fixtureLevel;
+    delete (input.clues[0] as Partial<(typeof input.clues)[0]>).insight;
+    delete (input.actions[0] as Partial<(typeof input.actions)[0]>).why;
+    expect(() => parseLevel(input)).toThrow(/clues.0.insight[\s\S]*actions.0.why/);
+  });
 });

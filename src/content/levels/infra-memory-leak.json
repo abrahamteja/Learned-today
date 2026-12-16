@@ -4,118 +4,260 @@
   "tier": "novice",
   "title": "The slow climb",
   "alert": {
-    "title": "checkout: 5 restarts in the last hour",
+    "title": "checkout: 27 container restarts in the last hour",
     "severity": "high",
-    "summary": "Customers see checkout errors every few minutes. Servers are being killed for using too much memory."
+    "summary": "Customers see checkout errors every few minutes. Checkout's containers keep dying and coming back."
   },
+  "briefing": "Checkout runs as 6 pods on Kubernetes behind a load balancer. Each pod is allowed 1 GiB of memory. It's 10:40 AM on a normal Thursday, and nobody has deployed anything today.",
   "startingHealth": 65,
   "healthLossPerMinute": 2,
   "parMinutes": 10,
   "clues": [
     {
-      "id": "kill-events",
-      "kind": "log",
-      "title": "Server events",
+      "id": "get-pods",
+      "kind": "shell",
+      "title": "Checkout pods",
+      "command": "kubectl get pods -l app=checkout",
       "minutes": 1,
       "lines": [
-        "10:02 checkout-7f9c  killed: out of memory (limit 1 GB)",
-        "10:14 checkout-4b21  killed: out of memory",
-        "10:27 checkout-7f9c  killed: out of memory",
-        "Each server lives about 25 minutes."
-      ]
+        "NAME                       READY  STATUS   RESTARTS     AGE",
+        "checkout-7d9f8c6b5-2xkqp   1/1    Running  4 (12m ago)  2d",
+        "checkout-7d9f8c6b5-8hd2l   1/1    Running  5 (3m ago)   2d",
+        "checkout-7d9f8c6b5-c4mzt   1/1    Running  4 (21m ago)  2d",
+        "checkout-7d9f8c6b5-k2v9w   0/1    Running  5 (8s ago)   2d",
+        "checkout-7d9f8c6b5-p7tdx   1/1    Running  4 (16m ago)  2d",
+        "checkout-7d9f8c6b5-zr4hm   1/1    Running  5 (6m ago)   2d"
+      ],
+      "insight": "RESTARTS counts how many times the container inside a pod died and was started again. These pods are 2 days old but have restarted 4 or 5 times each in the last couple of hours, at different times. Something kills them one by one. READY 0/1 means that one is still starting up and isn't taking traffic yet. Next question: why do they die?"
+    },
+    {
+      "id": "describe",
+      "kind": "shell",
+      "title": "Why the last container stopped",
+      "command": "kubectl describe pod checkout-7d9f8c6b5-8hd2l | grep -A4 'Last State'",
+      "minutes": 1,
+      "lines": [
+        "    Last State:     Terminated",
+        "      Reason:       OOMKilled",
+        "      Exit Code:    137",
+        "      Started:      Thu, 10:11:58",
+        "      Finished:     Thu, 10:37:02"
+      ],
+      "insight": "OOMKilled means the container went over its memory limit and the kernel's out-of-memory killer ended it. Exit code 137 is 128 + 9: killed by signal 9, SIGKILL, which a program can't catch or clean up after. Started to Finished is about 25 minutes, so each container lives about 25 minutes."
     },
     {
       "id": "memory-graph",
       "kind": "metric",
-      "title": "Memory per server, last 3 days",
+      "title": "Memory per pod, last 3 days",
       "minutes": 2,
       "lines": [
-        "Starts at 300 MB after a restart.",
-        "Climbs in a straight line to 1 GB, then the server is killed.",
-        "The pattern began Tuesday at 4 PM."
-      ]
+        "Until Tue 15:52: flat at about 310 MiB, rising and falling with traffic",
+        "Since Tue 15:52: a sawtooth  /|/|/|/|/|",
+        "  starts at 310 MiB, climbs in a straight line, reaches 1 GiB in about 25 min, drops to zero, repeats"
+      ],
+      "insight": "A sawtooth (climb, crash to the bottom, climb again) is the textbook shape of a memory leak with a limit. Healthy memory goes up and down with load; leaked memory only goes up, until the process is killed and starts again from scratch. It began Tuesday at 15:52, so find what changed then."
+    },
+    {
+      "id": "top-nodes",
+      "kind": "shell",
+      "title": "How busy are the machines?",
+      "command": "kubectl top nodes",
+      "minutes": 1,
+      "lines": [
+        "NAME     CPU(cores)  CPU%  MEMORY(bytes)  MEMORY%",
+        "node-a  1210m       30%   9.8Gi          61%",
+        "node-b  1180m       29%   10.1Gi         63%"
+      ],
+      "insight": "The machines have plenty of memory to spare. If a node ran short, Kubernetes would evict pods with the reason Evicted. OOMKilled is different: the pod hit its own 1 GiB limit. So the question isn't whether the cluster has room; it's why one pod needs more than 1 GiB."
     },
     {
       "id": "traffic",
       "kind": "metric",
-      "title": "Checkout requests per minute",
+      "title": "Checkout requests per second",
       "minutes": 1,
       "lines": [
-        "Flat at about 1,200 all week.",
-        "No spike before or during the restarts."
-      ]
+        "About 20 per pod, the same daily curve as last week",
+        "No spike before or during the restarts"
+      ],
+      "insight": "Traffic is normal. If the same amount of work now uses ever more memory, each request is leaving something behind that never gets cleaned up."
     },
     {
-      "id": "recent-deploys",
-      "kind": "note",
-      "title": "Recent deploys",
+      "id": "rollout-history",
+      "kind": "shell",
+      "title": "Recent releases",
+      "command": "kubectl rollout history deployment/checkout",
       "minutes": 1,
       "lines": [
-        "Tue 3:52 PM  checkout v3.4.0: cache exchange rates for each request",
-        "Previous: v3.3.2, stable for 3 weeks"
-      ]
+        "REVISION  CHANGE-CAUSE",
+        "41        v3.3.2  (Nov 25, stable for 3 weeks)",
+        "42        v3.4.0  cache exchange rates (Tue 15:52)"
+      ],
+      "insight": "v3.4.0 went out at 15:52 on Tuesday, the same minute the sawtooth began. 'What changed just before it started?' solves more incidents than any tool. The release also says what it changed: a new cache."
     },
     {
-      "id": "code-change",
+      "id": "diff",
       "kind": "trace",
-      "title": "What changed in v3.4.0",
+      "title": "The code that changed in v3.4.0",
+      "command": "git diff v3.3.2 v3.4.0 -- src/rates.ts",
       "minutes": 2,
       "lines": [
-        "+ const rateCache = new Map()",
-        "+ rateCache.set(request.id, rates)",
-        "  // nothing ever removes entries from rateCache"
-      ]
+        "+ const rateCache = new Map<string, Rates>();",
+        "+",
+        "+ export async function getRates(req: Request) {",
+        "+   const rates = await fetchRates();",
+        "+   rateCache.set(req.id, rates);",
+        "+   return rates;",
+        "+ }"
+      ],
+      "insight": "rateCache is a module-level Map, so it lives as long as the process. Its key is the request id, which is new for every request: every checkout adds an entry, nothing ever removes one, and no lookup ever finds an old entry, so the cache never actually saves any work. At about 20 requests a second, that's 30,000 entries, around 23 KB each, by the time a pod hits 1 GiB."
     }
   ],
   "actions": [
     {
       "id": "restart-all",
-      "label": "Restart every checkout server",
+      "label": "Restart every checkout pod",
       "minutes": 2,
       "outcome": "nothing",
       "health": 0,
-      "feedback": "Memory drops to 300 MB and starts climbing again right away."
+      "feedback": "All six start fresh at 310 MiB and immediately start climbing again.",
+      "why": "A restart resets the leak's clock; it doesn't remove the leak. Kubernetes is already restarting them for you every 25 minutes."
     },
     {
       "id": "raise-limit",
-      "label": "Raise the memory limit to 2 GB",
+      "label": "Raise the memory limit to 2 GiB",
       "minutes": 2,
       "outcome": "helps",
       "health": 10,
-      "feedback": "Servers now live about 50 minutes instead of 25. The leak is still there."
+      "feedback": "Pods now live about 50 minutes instead of 25.",
+      "why": "More headroom spaces out the kills, but every pod still climbs to the new limit. Useful only to buy time while you remove the cause."
     },
     {
-      "id": "add-servers",
-      "label": "Add more checkout servers",
+      "id": "scale-up",
+      "label": "Scale checkout from 6 to 12 pods",
       "minutes": 3,
       "outcome": "helps",
       "health": 10,
-      "feedback": "Each server gets fewer requests, so it dies more slowly, but every one still climbs to 1 GB."
+      "feedback": "Each pod gets half as many requests, so each now takes about 50 minutes to fill up.",
+      "why": "This leak grows with every request, so spreading requests out slows each pod down. The total leaking is exactly the same."
     },
     {
-      "id": "turn-off-retries",
-      "label": "Turn off payment retries to cut load",
-      "minutes": 1,
-      "outcome": "harms",
-      "health": -25,
-      "feedback": "Card charges now fail for good on the first error, and support tickets start arriving."
+      "id": "add-node",
+      "label": "Add a bigger machine to the cluster",
+      "minutes": 4,
+      "outcome": "nothing",
+      "health": 0,
+      "feedback": "The new node joins. Pods still die at 1 GiB, wherever they run.",
+      "why": "The limit that's killing them belongs to each pod, not to the machine. The nodes already had 40% of their memory free."
+    },
+    {
+      "id": "hotfix",
+      "label": "Code a fix that empties the cache every hour, and ship it",
+      "minutes": 8,
+      "outcome": "nothing",
+      "health": 0,
+      "feedback": "After 8 minutes of rushed coding and deploying, pods still die every 25 minutes.",
+      "why": "Pods hit 1 GiB in 25 minutes, so an hourly clear never runs in time. Writing code under pressure is slow and easy to get wrong, which is why you roll back first and fix calmly later."
     },
     {
       "id": "rollback",
-      "label": "Roll back to v3.3.2",
-      "minutes": 4,
+      "label": "Roll back checkout to v3.3.2",
+      "minutes": 3,
       "outcome": "fixes",
       "health": 40,
-      "feedback": "Memory stays flat at 300 MB and checkout errors stop."
+      "feedback": "Pods sit flat at about 310 MiB. No restarts in the next 30 minutes, and checkout errors stop.",
+      "why": "When trouble starts right after a release, rolling back removes the cause in minutes without needing to understand every detail. Fix the cache properly afterwards, with the pressure off."
     }
   ],
-  "rootCause": {
-    "summary": "Version 3.4.0 added a cache keyed by request that never removed entries, so memory grew with every request until servers were killed.",
-    "keyPoints": [
-      "the v3.4.0 deploy added a cache",
-      "the cache never removed old entries",
-      "memory grew until servers hit their limit and were killed"
+  "diagnosis": {
+    "question": "Why do checkout's containers keep dying?",
+    "options": [
+      {
+        "id": "leak",
+        "text": "v3.4.0 added a cache keyed by request id that nothing ever empties, so each pod's memory grows until it passes 1 GiB and is OOMKilled",
+        "correct": true,
+        "why": "OOMKilled at the pod's limit, a sawtooth that began with v3.4.0, normal traffic, and a Map that only ever grows: every clue points here."
+      },
+      {
+        "id": "nodes",
+        "text": "The machines are out of memory and Kubernetes is evicting pods",
+        "why": "The nodes are about 60% used, and an eviction says Evicted. These say OOMKilled, which means the pod's own limit."
+      },
+      {
+        "id": "traffic",
+        "text": "A surge in traffic is overwhelming checkout",
+        "why": "Traffic is the same as last week, with no spike."
+      },
+      {
+        "id": "limit-too-low",
+        "text": "1 GiB is simply too little memory for checkout",
+        "why": "For three weeks before Tuesday, checkout sat flat at 310 MiB. The limit was fine until the code changed."
+      }
     ]
   },
-  "lesson": "Memory that climbs steadily after a deploy points to a leak in that deploy. Roll back first, then give the cache a size limit."
+  "prevention": {
+    "question": "Which two changes would stop this kind of incident, or catch it in minutes?",
+    "pick": 2,
+    "options": [
+      {
+        "id": "bounded-cache",
+        "text": "Give every in-memory cache a maximum size and an expiry time, and key exchange rates by currency, not by request",
+        "correct": true,
+        "why": "A bounded cache (for example an LRU cache) can't grow forever, whatever the key. And keying by currency means the cache actually gets reused."
+      },
+      {
+        "id": "canary",
+        "text": "Release to one pod first (a canary) and alert when its memory keeps climbing or it's OOMKilled",
+        "correct": true,
+        "why": "The leak was visible within an hour on any single pod. A canary would have caught it while 1 pod in 6 was affected, before most customers saw errors."
+      },
+      {
+        "id": "huge-limit",
+        "text": "Set the memory limit to 8 GiB to be safe",
+        "why": "That hides leaks for longer, wastes memory, and the pod still dies eventually."
+      },
+      {
+        "id": "cron-restart",
+        "text": "Restart every pod every 20 minutes",
+        "why": "This covers a leak with a timer, will hide the next leak too, and every restart drops checkouts in progress."
+      },
+      {
+        "id": "no-cache",
+        "text": "Stop caching exchange rates",
+        "why": "Caching rates is a good idea. The bug was the key and the missing size limit, not caching itself."
+      }
+    ]
+  },
+  "rootCause": {
+    "summary": "Release v3.4.0 added a cache of exchange rates keyed by request id. Nothing ever removed entries, so each pod's memory grew with every request until it passed its 1 GiB limit and was OOMKilled, about every 25 minutes.",
+    "keyPoints": [
+      "the v3.4.0 release added a cache",
+      "the cache was keyed per request and never emptied",
+      "memory grew until pods hit their limit and were OOMKilled"
+    ]
+  },
+  "concepts": [
+    {
+      "term": "Memory leak",
+      "body": "Memory a program keeps after it's finished with it. In languages with garbage collection (JavaScript, Java, Go, Python) it almost always means something still points at the data: a global map, list or event listener that only grows. The tell is memory that climbs with each request and never comes back down."
+    },
+    {
+      "term": "OOMKilled and exit code 137",
+      "body": "Each container gets a memory limit. Go over it and the Linux kernel's out-of-memory killer ends the process with SIGKILL. Exit codes above 128 mean 'killed by signal number (code − 128)', so 137 is signal 9. Kubernetes restarts the container and adds one to RESTARTS."
+    },
+    {
+      "term": "Roll back first",
+      "body": "When an incident starts right after a release, roll back before you debug. It's fast, practised and usually safe. Work out the bug afterwards, without customers waiting."
+    },
+    {
+      "term": "Cache keys",
+      "body": "A cache only helps when the same key is asked for again. Exchange rates should be keyed by currency (and maybe the hour), not by request. Every cache also needs a size limit and an expiry, so a mistake like this one can't eat all the memory."
+    }
+  ],
+  "commands": [
+    { "command": "kubectl get pods -l app=checkout", "does": "Pods, their status and how often they've restarted." },
+    { "command": "kubectl describe pod <name>", "does": "A pod's events and its container's last state, including why it died." },
+    { "command": "kubectl top pods", "does": "Memory and CPU each pod is using right now." },
+    { "command": "kubectl rollout undo deployment/checkout", "does": "Go back to the previous release." }
+  ],
+  "lesson": "OOMKilled with a sawtooth memory graph means a leak, and a leak that starts with a release is in that release. Roll back first, then give every cache a size limit."
 }

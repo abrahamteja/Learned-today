@@ -4,106 +4,248 @@
   "tier": "novice",
   "title": "It worked in staging",
   "alert": {
-    "title": "web: 18% of page loads failing",
+    "title": "web: 18% of page loads returning 500",
     "severity": "critical",
-    "summary": "Since the 2:10 PM release, about one in five page loads shows an error."
+    "summary": "Since 14:10, about one in five page loads shows an error page. Support has tickets from the UK and Germany."
   },
-  "startingHealth": 50,
+  "briefing": "The web app runs on 20 servers behind a load balancer. Releases pass the test suite, get checked by hand in staging, then go to all 20 servers at once. Today's release went out at 14:10.",
+  "startingHealth": 55,
   "healthLossPerMinute": 3,
   "parMinutes": 8,
   "clues": [
     {
-      "id": "error-log",
+      "id": "stack-trace",
       "kind": "log",
       "title": "Web error log",
       "minutes": 1,
       "lines": [
-        "14:11 ERROR cannot read 'currency' of undefined (priceTag.js:42)",
-        "Repeated 2,300 times in 10 minutes."
-      ]
+        "14:11:03 ERROR TypeError: Cannot read properties of undefined (reading 'symbol')",
+        "    at formatPrice (src/price/format.ts:4:31)",
+        "    at PriceTag (src/components/PriceTag.tsx:18:10)",
+        "    at ProductPage (src/pages/product.tsx:77:5)",
+        "Repeated 2,312 times in the last 10 minutes."
+      ],
+      "insight": "Read a stack trace from the top down: the error, then the line where it happened, then each caller. formatPrice tried to read .symbol from something that was undefined, so a lookup came back empty. The callers show it happens wherever a price is shown on a product page."
     },
     {
-      "id": "deploy-history",
+      "id": "deploys",
       "kind": "note",
-      "title": "Deploy history",
+      "title": "Release history",
       "minutes": 1,
       "lines": [
-        "14:10 web v2.18.0 released to every server at once",
-        "Previous: v2.17.4, stable for 9 days"
-      ]
+        "14:10  web v2.18.0 to all 20 servers: 'New price formatting with currency symbols'",
+        "       previous: v2.17.4, stable for 9 days"
+      ],
+      "insight": "The errors started one minute after a release, and the release changed price formatting, exactly where the stack trace points. That's strong evidence before you've read a line of code."
     },
     {
-      "id": "errors-by-country",
+      "id": "by-server",
       "kind": "metric",
-      "title": "Errors by country",
+      "title": "Error rate by server",
+      "minutes": 1,
+      "lines": [
+        "web-01  18%   web-02  17%   web-03  19%   web-04  18%",
+        "...      all 20 servers between 17% and 19%"
+      ],
+      "insight": "Every server fails at the same rate, so it isn't one bad machine; it's the code they all run. One bad server would look like a single server at 100% and the rest at zero."
+    },
+    {
+      "id": "by-country",
+      "kind": "metric",
+      "title": "Error rate by country",
       "minutes": 2,
       "lines": [
-        "US 0%   Canada 0%",
-        "UK 38%  EU 41%",
-        "Only visitors who see prices in pounds or euros hit the error."
-      ]
+        "US 0.0%   Canada 0.0%   Mexico 0.0%",
+        "UK  38%   Germany 41%   France  40%",
+        "(errors per page load, last 15 minutes)"
+      ],
+      "insight": "Splitting errors by some property (country, browser, app version, page) is how you find what the failing requests have in common. Here, every visitor who sees dollar prices is fine, and many who see pounds or euros fail."
     },
     {
-      "id": "staging-vs-prod",
+      "id": "diff",
+      "kind": "trace",
+      "title": "What changed in src/price/format.ts",
+      "command": "git diff v2.17.4 v2.18.0 -- src/price/format.ts",
+      "minutes": 2,
+      "lines": [
+        "+ const SYMBOLS = { USD: { symbol: '$' }, CAD: { symbol: '$' }, MXN: { symbol: '$' } };",
+        "+",
+        "+ export function formatPrice(amount: number, currency: string) {",
+        "+   return SYMBOLS[currency].symbol + amount.toFixed(2);",
+        "+ }"
+      ],
+      "insight": "The table only knows dollar currencies. For EUR or GBP, SYMBOLS[currency] is undefined, and reading .symbol from undefined throws. Code that assumes a lookup always finds something breaks on the first value nobody tried."
+    },
+    {
+      "id": "configs",
       "kind": "config",
-      "title": "Price settings, staging and production",
+      "title": "Currency settings, staging and production",
       "minutes": 1,
       "lines": [
-        "staging:    PRICE_CURRENCIES=USD",
-        "production: PRICE_CURRENCIES=USD,EUR,GBP"
-      ]
+        "staging:     PRICE_CURRENCIES=USD",
+        "production:  PRICE_CURRENCIES=USD,CAD,MXN,EUR,GBP"
+      ],
+      "insight": "Staging only ever shows US dollars, so this bug had no way to appear there. When staging differs from production, 'it worked in staging' tells you less than it sounds."
+    },
+    {
+      "id": "database",
+      "kind": "metric",
+      "title": "Database health",
+      "minutes": 1,
+      "lines": [
+        "CPU 34% (normal)",
+        "Slow queries: 2 in the last 15 minutes (normal is 0 to 5)"
+      ],
+      "insight": "Normal. A 500 error doesn't always mean the database, and the stack trace already points somewhere else, so stop looking here."
     }
   ],
   "actions": [
     {
       "id": "restart-web",
-      "label": "Restart the web servers",
-      "minutes": 2,
-      "outcome": "nothing",
-      "health": 0,
-      "feedback": "Every server comes back on v2.18.0 and the errors continue."
-    },
-    {
-      "id": "add-servers",
-      "label": "Add more web servers",
+      "label": "Restart all the web servers",
       "minutes": 3,
       "outcome": "nothing",
       "health": 0,
-      "feedback": "More servers run the same broken code. Still 18% of page loads fail."
+      "feedback": "The servers come back running the same v2.18.0, and 18% of page loads still fail.",
+      "why": "Every server runs the same broken code. Restarting it runs the same bug again."
     },
     {
-      "id": "hotfix",
-      "label": "Write a quick fix and ship it straight to production",
-      "minutes": 6,
+      "id": "drain-worst",
+      "label": "Take the five servers with the most errors out of the load balancer",
+      "minutes": 2,
       "outcome": "harms",
-      "health": -20,
-      "feedback": "The untested fix breaks dollar prices too, and errors jump to 60% before you notice."
+      "health": -10,
+      "feedback": "The other 15 servers pick up their traffic, run hotter, and still fail 18% of page loads.",
+      "why": "Errors were spread evenly, so there was no bad server to remove. Pulling servers just pushes their load onto the rest."
     },
     {
-      "id": "hide-currencies",
-      "label": "Turn off euro and pound prices",
+      "id": "add-servers",
+      "label": "Add 10 more web servers",
+      "minutes": 4,
+      "outcome": "nothing",
+      "health": 0,
+      "feedback": "Thirty servers now fail 18% of page loads instead of twenty.",
+      "why": "Adding capacity fixes problems caused by load. This is a code bug: it fails the same way on any number of servers."
+    },
+    {
+      "id": "dollars-only",
+      "label": "Switch production to show every price in US dollars",
       "minutes": 2,
       "outcome": "helps",
       "health": 15,
-      "feedback": "Errors stop, but UK and EU customers now see prices in dollars and support calls pile up."
+      "feedback": "Errors stop, but European customers now see and pay in dollars, and sales in Europe halve within minutes.",
+      "why": "Switching off the broken path is a real mitigation, but this one changes what customers pay. When rolling back is available, it gets everyone back to a version that's known to work, with no side effects."
     },
     {
       "id": "rollback",
       "label": "Roll back to v2.17.4",
       "minutes": 3,
       "outcome": "fixes",
-      "health": 45,
-      "feedback": "Errors fall to 0.1% within two minutes."
+      "health": 40,
+      "feedback": "All 20 servers are back on v2.17.4 within three minutes. Errors drop to 0.1%, the normal background rate.",
+      "why": "The errors started with a release, so going back to the release before is the fastest, safest fix. Then fix the formatter without customers waiting."
+    },
+    {
+      "id": "hotfix",
+      "label": "Add EUR and GBP to the symbols table and release it",
+      "minutes": 9,
+      "outcome": "fixes",
+      "health": 30,
+      "feedback": "It works, after nine more minutes of errors and an untested release made under pressure. A Swiss visitor paying in francs would break it again tomorrow.",
+      "why": "Fixing forward can work, but it's slower and riskier than rolling back, and quick patches tend to fix the case in front of you rather than the real problem: the code crashes on any currency it doesn't know."
     }
   ],
+  "diagnosis": {
+    "question": "What caused the errors?",
+    "options": [
+      {
+        "id": "missing-currencies",
+        "text": "v2.18.0's new price formatter only knew dollar currencies, so any page showing euros or pounds crashed. Staging only uses dollars, so it never showed up there",
+        "correct": true,
+        "why": "The stack trace, the release timing, the country split, the diff and the staging config all tell the same story."
+      },
+      {
+        "id": "bad-servers",
+        "text": "Some servers in the pool are faulty",
+        "why": "All 20 servers fail at the same 17 to 19%. A faulty server would stand out."
+      },
+      {
+        "id": "database",
+        "text": "The database is overloaded",
+        "why": "Database CPU and slow queries are normal, and the stack trace points at price formatting."
+      },
+      {
+        "id": "eu-traffic",
+        "text": "A spike in European traffic overloaded the site",
+        "why": "The error is a TypeError, a bug in code, not a timeout. It fails on euro prices whatever the traffic."
+      }
+    ]
+  },
+  "prevention": {
+    "question": "Which two changes would have caught this before most customers saw it?",
+    "pick": 2,
+    "options": [
+      {
+        "id": "canary",
+        "text": "Release to 1 server in 20 first (a canary) and roll back automatically if its error rate rises",
+        "correct": true,
+        "why": "About 1% of visitors would have seen errors for a few minutes, and the rollback would have happened without anyone being paged."
+      },
+      {
+        "id": "parity",
+        "text": "Make staging use production's currencies and settings, and add a test for each currency production supports",
+        "correct": true,
+        "why": "The bug only needed a non-dollar price to show up. Testing what production actually does closes that gap."
+      },
+      {
+        "id": "freeze",
+        "text": "Freeze releases on Fridays and before holidays",
+        "why": "Releasing less often doesn't make any one release safer, and this one went out on an ordinary afternoon."
+      },
+      {
+        "id": "two-reviewers",
+        "text": "Require two people to approve every pull request",
+        "why": "Review helps, but two people can both miss a missing currency. A test or a canary catches it every time."
+      },
+      {
+        "id": "more-servers",
+        "text": "Run more servers so each error affects fewer people",
+        "why": "Every server would still fail the same share of page loads. The share of customers affected wouldn't change."
+      }
+    ]
+  },
   "rootCause": {
-    "summary": "Version 2.18.0 broke prices shown in euros and pounds, and staging only tested dollars, so the bug reached every production server at once.",
+    "summary": "Release v2.18.0 added a price formatter whose symbol table only listed dollar currencies. Every page showing euros or pounds crashed. Staging only uses US dollars, so the bug couldn't appear there, and the release went to every server at once.",
     "keyPoints": [
-      "the 2:10 PM release caused the errors",
-      "only euro and pound prices failed",
-      "staging did not test other currencies",
+      "the v2.18.0 release changed price formatting",
+      "the formatter didn't handle euros or pounds",
+      "staging only uses dollars, so testing missed it",
       "the release went to every server at once"
     ]
   },
-  "lesson": "When errors start right after a release, roll back first and debug later. A staging setup that matches production, and releasing to a few servers first, catch this before customers do."
+  "concepts": [
+    {
+      "term": "Roll back, then fix forward",
+      "body": "Rolling back returns to a version known to work. It's usually one command and takes minutes. Fixing forward means writing and shipping new code during the incident, which is slower and riskier. Roll back first unless you can't, for example when a database change can't be undone."
+    },
+    {
+      "term": "Canary releases",
+      "body": "Send a new version to a small slice of servers or users first, compare its error rate and latency with the old version, and carry on only if it's as good. Tools like Argo Rollouts and Flagger do this automatically and roll back on their own."
+    },
+    {
+      "term": "Staging that matches production",
+      "body": "Staging should behave like production: the same settings, the same kinds of data, the same currencies and languages. Every difference is a kind of bug that can only appear in production."
+    },
+    {
+      "term": "Slicing errors",
+      "body": "Break an error rate down by server, country, browser, app version or page. The slice where errors are concentrated tells you what failing requests have in common, which usually points straight at the cause."
+    }
+  ],
+  "commands": [
+    { "command": "kubectl rollout undo deployment/web", "does": "Go back to the previous release." },
+    { "command": "kubectl rollout status deployment/web", "does": "Watch a release or rollback finish." },
+    { "command": "git log --oneline v2.17.4..v2.18.0", "does": "Every commit that went out in a release." },
+    { "command": "git bisect start <bad> <good>", "does": "Find the commit that introduced a bug by testing halfway points." }
+  ],
+  "lesson": "When errors start with a release, roll back first. Then find out why testing missed it: usually staging didn't look like production."
 }

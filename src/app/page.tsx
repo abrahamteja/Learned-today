@@ -1,38 +1,58 @@
 import Link from "next/link";
-import { zones } from "@/content/zones";
+import { NextUp, ZoneCount } from "@/components/Progress";
+import { playableLevels, zones } from "@/content/zones";
+
+const steps = [
+  {
+    title: "Read the evidence",
+    body: "Real logs, metrics, config files and terminal output. After each one, see how an experienced engineer reads it.",
+  },
+  {
+    title: "Stop the damage",
+    body: "Health drains every minute and every clue costs time. Wrong moves waste it or make things worse, and you'll see why.",
+  },
+  {
+    title: "Name the root cause",
+    body: "Once it's stable, say what actually broke. Fixing it by luck isn't enough for three stars.",
+  },
+  {
+    title: "Stop it happening again",
+    body: "Pick the follow-ups a good team would ship, then read the ideas and commands behind the incident.",
+  },
+];
 
 export default function Home() {
-  const total = zones.reduce((sum, zone) => sum + zone.levels.length, 0);
-  const playableLevels = zones.flatMap((zone) => zone.levels.filter((level) => level.status === "playable"));
-  const playable = playableLevels.length;
-  const first = playableLevels[0];
+  const playable = playableLevels().map(({ id, title, teaches, tier, zoneName }) => ({ id, title, teaches, tier, zoneName }));
 
   return (
     <div className="flex flex-col gap-6">
-      <header className="flex flex-col gap-1">
-        <p className="font-mono text-xs uppercase tracking-widest text-emerald-400">On-call</p>
+      <header className="flex flex-col gap-2">
+        <p className="font-mono text-xs uppercase tracking-widest text-emerald-400">On-call training</p>
         <h1 className="text-3xl font-semibold">Learned Today</h1>
-        <p className="text-sm text-gray-400">
-          An alert fires. You read the logs, pick a fix and explain what broke. One incident a day.
+        <p className="text-base text-gray-300">
+          Learn how production systems really break by being the engineer on call. Each incident takes about ten minutes
+          and teaches one idea you&apos;ll use at work or in an interview.
         </p>
       </header>
 
-      {first ? (
-        <Link
-          href={`/play/${first.id}`}
-          className="block rounded-xl border border-red-400/30 bg-red-400/5 p-4 active:bg-red-400/15"
-        >
-          <p className="font-mono text-xs uppercase tracking-widest text-red-300">Incident open</p>
-          <p className="mt-1 text-lg font-medium">{first.title}</p>
-          <p className="mt-1 text-sm text-gray-400">
-            {playable} of {total} incidents are playable. Tap to take the pager.
-          </p>
-        </Link>
-      ) : (
-        <section className="rounded-xl border border-white/10 p-4">
-          <p className="text-base">The pager is quiet for now.</p>
-        </section>
-      )}
+      <NextUp levels={playable} />
+
+      <section className="flex flex-col gap-3">
+        <h2 className="text-sm font-medium uppercase tracking-widest text-gray-400">How an incident works</h2>
+        <ol className="flex flex-col gap-3">
+          {steps.map((step, index) => (
+            <li key={step.title} className="flex gap-3">
+              <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-white/20 font-mono text-xs text-gray-300">
+                {index + 1}
+              </span>
+              <span className="flex flex-col">
+                <span className="text-base font-medium">{step.title}</span>
+                <span className="text-sm text-gray-400">{step.body}</span>
+              </span>
+            </li>
+          ))}
+        </ol>
+      </section>
 
       <section className="flex flex-col gap-3">
         <h2 className="text-sm font-medium uppercase tracking-widest text-gray-400">Zones</h2>
@@ -46,7 +66,7 @@ export default function Home() {
               <span className="text-lg font-medium">{zone.name}</span>
               <span className="text-sm text-gray-400">{zone.tagline}</span>
             </span>
-            <span className="ml-3 shrink-0 font-mono text-sm text-gray-500">{zone.levels.length}</span>
+            <ZoneCount ids={zone.levels.filter((l) => l.status === "playable").map((l) => l.id)} total={zone.levels.length} />
           </Link>
         ))}
       </section>
