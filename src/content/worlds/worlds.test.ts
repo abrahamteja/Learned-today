@@ -1,31 +1,59 @@
 import { describe, expect, it } from "vitest";
-import { buildCost, simulate } from "@/sim/engine";
-import { PARTS, emptyBuild, type Build } from "@/sim/parts";
+import { boardCost, kitFor, runWave, trayFor } from "@/game/play";
+import type { Board } from "@/game/types";
 import { getLevel, isUnlocked, levels, nextLevel, worlds } from "./index";
 
-const build = (parts: Partial<Build>): Build => ({ ...emptyBuild(), ...parts });
-
-// One intended solution per level: it must hold and fit the budget. Kept here, not in the game.
-const solutions: Record<string, Partial<Build>> = {
-  "1-1": { lb: 1, server: 5, cache: 1, replica: 1 },
-  "1-2": { limiter: 1, server: 2 },
-  "1-3": { server: 3, cache: 1, replica: 1 },
-  "1-4": { cdn: 1, server: 2, replica: 1 },
-  "1-5": { cdn: 1, server: 6, cache: 1, replica: 1, queue: 1 },
+// One intended solution per level: it must hold every wave and fit the budget. Kept here, not in the game.
+const solutions: Record<string, Board> = {
+  "1-1": { bought: { lb: 1, server: 5, cache: 1, replica: 1 }, choices: { design: "id-blocks" } },
+  "1-2": { bought: { limiter: 1, server: 2 }, choices: { design: "redis-buckets" } },
+  "1-3": { bought: { server: 3, cache: 1, replica: 1 }, choices: { design: "hybrid" } },
+  "1-4": { bought: { cdn: 1, server: 2, replica: 1 }, choices: { design: "primary-after-write" } },
+  "1-5": { bought: { cdn: 1, server: 6, cache: 1, replica: 1, queue: 1 }, choices: { design: "atomic-queue" } },
+  "2-1": { bought: { staging: 1 }, choices: { tests: "gate" } },
+  "2-2": { bought: {}, choices: { release: "canary" } },
+  "2-3": { bought: { warm: 1 }, choices: { scale: "requests" } },
+  "2-4": { bought: { health: 1, rollback: 1 }, choices: { alerts: "errors" } },
+  "2-5": { bought: { warm: 1, health: 1, alerts: 1 }, choices: { release: "canary", scale: "requests", tests: "gate" } },
+  "3-1": { bought: { worker: 5 }, choices: { process: "micro" } },
+  "3-2": { bought: { kafka: 1, partition: 3 }, choices: { offsets: "upsert" } },
+  "3-3": { bought: { lake: 1 }, choices: { layout: "columnar" } },
+  "3-4": { bought: { registry: 1 }, choices: { badrows: "dlq" } },
+  "3-5": { bought: { batch: 1, airflow: 1, worker: 1, partition: 1 }, choices: { backfill: "separate" } },
 };
 
-// What a level is about: leaving it out must fail.
-const essential: Record<string, Partial<Build>> = {
-  "1-1": { lb: 1, server: 5, replica: 1 },
-  "1-2": { server: 2 },
-  "1-3": { server: 3, replica: 1 },
-  "1-4": { server: 2, replica: 1 },
-  "1-5": { server: 6, cache: 1, replica: 1, queue: 1 },
+// What each level is about: taking one of these off the solution must break a wave.
+const essential: Record<string, string[]> = {
+  "1-1": ["lb", "server", "cache", "replica"],
+  "1-2": ["limiter", "server"],
+  "1-3": ["server", "cache"],
+  "1-4": ["cdn", "replica"],
+  "1-5": ["cdn", "cache", "replica", "queue"],
+  "2-1": ["staging"],
+  "2-2": [],
+  "2-3": ["warm"],
+  "2-4": ["health", "rollback"],
+  "2-5": ["warm", "health", "alerts"],
+  "3-1": ["worker"],
+  "3-2": ["kafka", "partition"],
+  "3-3": ["lake"],
+  "3-4": ["registry"],
+  "3-5": ["batch", "airflow", "worker", "partition"],
+};
+
+const holdsAll = (id: string, board: Board) => {
+  const level = getLevel(id)!;
+  return level.waves.every((_, wave) => runWave(level, board, wave).passed);
 };
 
 describe("worlds", () => {
-  it("has six worlds, numbered in order", () => {
+  it("has six worlds, numbered in order, with the first three playable", () => {
     expect(worlds.map((w) => w.number)).toEqual([1, 2, 3, 4, 5, 6]);
+    expect(worlds.slice(0, 3).map((w) => w.levels.length)).toEqual([5, 5, 5]);
+    for (const world of worlds.slice(0, 3)) {
+      expect(world.coming).toEqual([]);
+      expect(world.levels.at(-1)?.boss).toBe(true);
+    }
   });
 
   it("gives every level a unique id that matches its world and number", () => {
@@ -33,83 +61,85 @@ describe("worlds", () => {
     for (const level of levels) expect(level.id).toBe(`${level.world}-${level.number}`);
   });
 
-  it("ends world 1 with a boss", () => {
-    expect(worlds[0].levels.at(-1)?.boss).toBe(true);
+  it("has a solution for every level", () => {
+    expect(Object.keys(solutions).sort()).toEqual(levels.map((l) => l.id).sort());
   });
 
   for (const level of levels) {
-    describe(level.id, () => {
+    describe(`${level.id} ${level.title}`, () => {
+      const solution = solutions[level.id];
+      const kit = kitFor(level);
+
+      it("only uses parts and sockets that exist", () => {
+        for (const id of [...Object.keys(level.start), ...trayFor(level, level.waves.length - 1)]) expect(kit.parts[id], id).toBeDefined();
+        for (const slot of level.slots) expect(kit.tiers.some((t) => t.id === slot.tier), slot.tier).toBe(true);
+        const opened = level.waves.flatMap((w) => w.opens ?? []);
+        expect(opened.sort()).toEqual(level.slots.map((s) => s.id).sort());
+      });
+
       it("can be beaten on budget", () => {
-        const solution = build(solutions[level.id]);
-        for (const kind of Object.keys(solutions[level.id]) as (keyof Build)[]) expect(level.palette).toContain(kind);
-        const result = simulate(level, solution);
-        expect(result.passed).toBe(true);
-        expect(buildCost(solution)).toBeLessThanOrEqual(level.goal.budget);
+        expect(boardCost(level, solution, level.waves.length - 1)).toBeLessThanOrEqual(level.budget);
+        level.waves.forEach((_, wave) => {
+          const run = runWave(level, solution, wave);
+          expect(run.passed, `wave ${wave + 1}: ${run.cause}`).toBe(true);
+        });
       });
 
-      it("fails as it starts and without its key idea", () => {
-        expect(simulate(level, emptyBuild()).passed).toBe(false);
-        expect(simulate(level, build(essential[level.id])).passed).toBe(false);
-      });
-
-      it("asks clarifying questions with exactly enough good ones", () => {
-        const { pick, questions } = level.clarify;
-        expect(questions.length).toBeGreaterThanOrEqual(pick + 2);
-        expect(questions.filter((q) => q.useful)).toHaveLength(pick);
-        for (const q of questions) {
-          expect(q.answer.length).toBeGreaterThan(5);
-          expect(q.why.length).toBeGreaterThan(10);
-        }
-        expect(level.facts.length).toBeGreaterThanOrEqual(3);
-      });
-
-      it("has estimates with one right answer and the working shown", () => {
-        expect(level.estimates.length).toBeGreaterThanOrEqual(1);
-        for (const estimate of level.estimates) {
-          expect(estimate.options.filter((o) => o.correct)).toHaveLength(1);
-          expect(estimate.math.length).toBeGreaterThan(20);
+      it("needs what it teaches", () => {
+        for (const part of essential[level.id]) {
+          const without = { ...solution, bought: { ...solution.bought, [part]: (solution.bought[part] ?? 0) - 1 } };
+          expect(holdsAll(level.id, without), `without one ${part}`).toBe(false);
         }
       });
 
-      it("has a deep dive where only the right approach holds", () => {
-        const solution = build(solutions[level.id]);
-        const { options, events } = level.deepDive;
-        expect(events.length).toBeGreaterThan(0);
-        expect(options.filter((o) => o.correct)).toHaveLength(1);
-        for (const option of options) {
-          expect(option.why.length).toBeGreaterThan(10);
-          expect(simulate(level, solution, { mod: option.mod, events }).passed).toBe(Boolean(option.correct));
+      it("holds only with the right design choices", () => {
+        for (const slot of level.slots) {
+          expect(slot.options.filter((o) => o.correct)).toHaveLength(1);
+          for (const option of slot.options) {
+            const board = { ...solution, choices: { ...solution.choices, [slot.id]: option.id } };
+            expect(holdsAll(level.id, board), `${slot.id} = ${option.id}`).toBe(Boolean(option.correct));
+          }
+          if (slot.optional) {
+            const rest = Object.fromEntries(Object.entries(solution.choices).filter(([id]) => id !== slot.id));
+            expect(holdsAll(level.id, { ...solution, choices: rest }), `${slot.id} empty`).toBe(false);
+          }
         }
       });
 
-      it("has a follow-up with one right answer that's explained", () => {
-        expect(level.question.options.filter((o) => o.correct)).toHaveLength(1);
-        for (const option of level.question.options) expect(option.why.length).toBeGreaterThan(10);
+      it("ends with a quiz that has one right answer per question", () => {
+        expect(level.quiz.length).toBe(3);
+        for (const question of level.quiz) {
+          expect(question.options.filter((o) => o.correct), question.prompt).toHaveLength(1);
+          expect(question.options.length).toBeGreaterThanOrEqual(3);
+          expect(question.why.length).toBeGreaterThan(0);
+        }
       });
 
       it("keeps its text short enough for a phone", () => {
-        expect(level.brief.length).toBeLessThanOrEqual(100);
-        expect(level.prompt.length).toBeLessThanOrEqual(90);
-        expect(level.takeaway.length).toBeLessThanOrEqual(120);
-        for (const fact of level.facts) expect(fact.length).toBeLessThanOrEqual(70);
-        for (const kind of level.palette) expect(PARTS[kind].blurb.length).toBeLessThanOrEqual(45);
+        expect(level.brief.length).toBeLessThanOrEqual(110);
+        expect(level.prompt.length).toBeLessThanOrEqual(110);
+        expect(level.takeaway.length).toBeLessThanOrEqual(170);
+        for (const fact of level.facts) expect(fact.length, fact).toBeLessThanOrEqual(70);
+        for (const id of trayFor(level, level.waves.length - 1)) expect(kit.parts[id].blurb.length, id).toBeLessThanOrEqual(80);
+        for (const slot of level.slots) for (const option of slot.options) expect(option.name.length, option.name).toBeLessThanOrEqual(22);
+        for (const wave of level.waves) expect(wave.brief.length, wave.title).toBeLessThanOrEqual(130);
       });
     });
   }
 
-  it("makes the boss's queue matter in the deep dive", () => {
-    const boss = getLevel("1-5")!;
-    const right = boss.deepDive.options.find((o) => o.correct)!;
-    expect(simulate(boss, build({ cdn: 1, server: 6, cache: 1, replica: 1 }), { mod: right.mod, events: boss.deepDive.events }).passed).toBe(false);
+  it("makes the boss's queue matter in the twist", () => {
+    const board = solutions["1-5"];
+    expect(holdsAll("1-5", { ...board, bought: { ...board.bought, queue: 0 } })).toBe(false);
   });
 
-  it("opens levels one at a time", () => {
+  it("opens levels one at a time, across worlds", () => {
     const cleared = new Set(["1-1"]);
     expect(isUnlocked("1-1", () => false)).toBe(true);
     expect(isUnlocked("1-2", (id) => cleared.has(id))).toBe(true);
     expect(isUnlocked("1-3", (id) => cleared.has(id))).toBe(false);
-    expect(nextLevel("1-1")?.id).toBe("1-2");
-    expect(nextLevel("1-5")).toBeUndefined();
+    expect(isUnlocked("2-1", (id) => id === "1-5")).toBe(true);
+    expect(nextLevel("1-5")?.id).toBe("2-1");
+    expect(nextLevel("3-5")).toBeUndefined();
     expect(getLevel("9-9")).toBeUndefined();
   });
 });

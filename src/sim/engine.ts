@@ -1,7 +1,6 @@
-import type { BuildLevel, DesignMod, SimEvent } from "./level";
+import type { DesignMod, SimEvent, WebSpec } from "./level";
 import {
   MAX_QUEUE_DELAY_S,
-  PARTS,
   PART_KINDS,
   PRIMARY_QPS,
   QUEUE_DRAIN_SHARE,
@@ -50,29 +49,16 @@ export interface RunResult {
   /** The first thing that went wrong, if anything did. */
   cause?: Cause;
   failedAt?: number;
-  cost: number;
-  underBudget: boolean;
-}
-
-/** Everything on the board: the level's free parts plus what the player bought. */
-export function totalBuild(level: BuildLevel, bought: Build): Build {
-  const total = emptyBuild();
-  for (const kind of PART_KINDS) total[kind] = (level.start[kind] ?? 0) + bought[kind];
-  return total;
-}
-
-export function buildCost(bought: Build): number {
-  return PART_KINDS.reduce((sum, kind) => sum + bought[kind] * PARTS[kind].cost, 0);
 }
 
 const active = (event: SimEvent, second: number) =>
   second >= event.at && (event.kind === "kill" || event.until === undefined || second < event.until);
 
 /** Legitimate and abusive requests a second at this moment. */
-function trafficAt(level: BuildLevel, events: SimEvent[], second: number): { legit: number; abuse: number; burst: number } {
-  const abuseShare = level.traffic.abuseShare ?? 0;
-  let legit = level.traffic.rps * (1 - abuseShare);
-  let abuse = level.traffic.rps * abuseShare;
+function trafficAt(spec: WebSpec, events: SimEvent[], second: number): { legit: number; abuse: number; burst: number } {
+  const abuseShare = spec.abuseShare ?? 0;
+  let legit = spec.rps * (1 - abuseShare);
+  let abuse = spec.rps * abuseShare;
   let burst = 0;
   for (const event of events) {
     if (!active(event, second)) continue;
@@ -105,17 +91,16 @@ function stateOf(utilization: number, present: boolean): TierState {
 export interface SimOptions {
   /** How the player's design decision changes the system. */
   mod?: DesignMod;
-  /** Surprises to run instead of the level's own, such as the deep dive's twist. */
+  /** Surprises during the run. */
   events?: SimEvent[];
 }
 
-/** Play a build through the level's traffic and surprises, one second at a time. Pure. */
-export function simulate(level: BuildLevel, bought: Build, options: SimOptions = {}): RunResult {
+/** Play everything on the board through the traffic and surprises, one second at a time. Pure. */
+export function simulate(spec: WebSpec, built: Build, options: SimOptions = {}): RunResult {
   const mod = options.mod ?? {};
-  const events = options.events ?? level.events;
-  const built = totalBuild(level, bought);
-  const { staticShare, readShare, distanceMs } = level.traffic;
-  const cacheHitRate = mod.cacheHitRate ?? level.traffic.cacheHitRate;
+  const events = options.events ?? [];
+  const { staticShare, readShare, distanceMs } = spec;
+  const cacheHitRate = mod.cacheHitRate ?? spec.cacheHitRate;
   const writeCost = mod.writeCost ?? 1;
   const writeCap = mod.writeCap ?? Infinity;
   const burstFactor = mod.burstFactor ?? 1;
@@ -131,7 +116,7 @@ export function simulate(level: BuildLevel, bought: Build, options: SimOptions =
     const alive = emptyBuild();
     for (const kind of PART_KINDS) alive[kind] = built[kind] - killed[kind];
 
-    const traffic = trafficAt(level, events, second);
+    const traffic = trafficAt(spec, events, second);
     const rps = traffic.legit + traffic.abuse;
     // A rate limiter turns abusive callers away at the door. Their 429s count as correct answers.
     const abusePassed = alive.limiter > 0 ? traffic.abuse * (mod.abuseLeak ?? 0) : traffic.abuse;
@@ -215,9 +200,9 @@ export function simulate(level: BuildLevel, bought: Build, options: SimOptions =
       cause = { kind: "backlog", waiting: Math.round(backlog), delay: Math.round(delay) };
     } else if (mod.flaw && second >= flawAt) {
       cause = { kind: "flaw", text: mod.flaw };
-    } else if (p95 > level.goal.p95Ms) {
+    } else if (p95 > spec.p95Ms) {
       const part = wait(dbLoad) > 50 ? "db" : wait(appLoad) > 50 ? "app" : "network";
-      cause = { kind: "slow", p95, goal: level.goal.p95Ms, part };
+      cause = { kind: "slow", p95, goal: spec.p95Ms, part };
     }
 
     const present = (kind: PartKind) => alive[kind] > 0;
@@ -246,60 +231,7 @@ export function simulate(level: BuildLevel, bought: Build, options: SimOptions =
 
   const failedTick = ticks.find((tick) => !tick.ok);
   const okShare = ticks.filter((tick) => tick.ok).length / ticks.length;
-  const cost = buildCost(bought);
-  return {
-    ticks,
-    passed: okShare >= 0.95,
-    cause: failedTick?.cause,
-    failedAt: failedTick?.second,
-    cost,
-    underBudget: cost <= level.goal.budget,
-  };
-}
-
-export type DeepDiveResult = "first" | "later" | "wrong";
-
-export interface InterviewMarks {
-  /** Useful questions picked in the clarify stage. */
-  clarifyUseful: number;
-  clarifyPick: number;
-  estimatesRight: number;
-  estimatesTotal: number;
-  /** The design run held. Always true once a level is finished. */
-  held: boolean;
-  underBudget: boolean;
-  /** Picked the right approach first, after a miss, or held with a weaker one. */
-  deepDive: DeepDiveResult;
-  followUpRight: boolean;
-}
-
-export interface StageScore {
-  stage: "Clarify" | "Estimate" | "Design" | "Deep dive" | "Wrap-up";
-  points: number;
-  max: number;
-}
-
-export interface BuildScore {
-  total: number;
-  stars: number;
-  /** 30 when the level was finished, kept so saved progress can tell a pass from a fail. */
-  resolved: number;
-  stages: StageScore[];
-}
-
-/** Score an interview out of 100, stage by stage, like an interviewer's scorecard. */
-export function scoreInterview(marks: InterviewMarks): BuildScore {
-  const stages: StageScore[] = [
-    { stage: "Clarify", points: Math.round((15 * marks.clarifyUseful) / Math.max(marks.clarifyPick, 1)), max: 15 },
-    { stage: "Estimate", points: Math.round((20 * marks.estimatesRight) / Math.max(marks.estimatesTotal, 1)), max: 20 },
-    { stage: "Design", points: (marks.held ? 15 : 0) + (marks.held && marks.underBudget ? 10 : 0), max: 25 },
-    { stage: "Deep dive", points: { first: 25, later: 15, wrong: 5 }[marks.deepDive], max: 25 },
-    { stage: "Wrap-up", points: marks.followUpRight ? 15 : 0, max: 15 },
-  ];
-  if (!marks.held) return { total: 0, stars: 0, resolved: 0, stages };
-  const total = stages.reduce((sum, stage) => sum + stage.points, 0);
-  const stars = total >= 90 ? 3 : total >= 70 ? 2 : 1;
-  return { total, stars, resolved: 30, stages };
+  return { ticks, passed: okShare >= 0.95, cause: failedTick?.cause, failedAt: failedTick?.second };
 }
 
 const n = (value: number) => Math.round(value).toLocaleString("en-US");

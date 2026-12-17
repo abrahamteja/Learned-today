@@ -2,11 +2,10 @@ import { NextUp, ProgressSummary, WorldMap, type MapWorld } from "@/components/P
 import { levels, worlds } from "@/content/worlds";
 
 const steps = [
-  { title: "Clarify", body: "Pick the questions worth asking. The interviewer's answers set the scale." },
-  { title: "Estimate", body: "Back-of-the-envelope math: requests a second, storage, code length." },
-  { title: "Design", body: "Buy parts within the budget and run real traffic through them." },
-  { title: "Deep dive", body: "A twist hits. Your design decision decides whether it holds." },
-  { title: "Wrap-up", body: "One follow-up question, then a scorecard for every stage." },
+  { title: "Read the problem", body: "A real interview prompt, its requirements and your budget in coins." },
+  { title: "Build on the board", body: "Tap parts into place and plug design choices into sockets." },
+  { title: "Survive the waves", body: "Traffic and surprises hit your system. Watch it hold or break, then fix it." },
+  { title: "Pass the quiz", body: "Three quick questions to lock in the ideas and clear the level." },
 ];
 
 export default function Home() {
@@ -25,7 +24,7 @@ export default function Home() {
         <p className="font-mono text-xs uppercase tracking-widest text-emerald-400">System design, played</p>
         <h1 className="text-3xl font-semibold">Learned Today</h1>
         <p className="text-base text-gray-300">
-          Every level is a real system design interview problem, played in five stages, with traffic that tests your design.
+          Every level is a real interview problem you solve on the board: place parts, plug in design choices, and survive waves of traffic, crashes and bad deploys.
         </p>
       </header>
 
@@ -34,7 +33,7 @@ export default function Home() {
 
       <section className="flex flex-col gap-3">
         <h2 className="text-sm font-medium uppercase tracking-widest text-gray-400">How a level works</h2>
-        <ol className="grid grid-cols-2 gap-2 [&>li:last-child]:col-span-2">
+        <ol className="grid grid-cols-2 gap-2">
           {steps.map((step, index) => (
             <li key={step.title} className="rounded-xl border border-white/10 p-3">
               <span className="font-mono text-xs text-amber-300">{index + 1}</span>

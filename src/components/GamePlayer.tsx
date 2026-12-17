@@ -1,0 +1,731 @@
+"use client";
+
+import Link from "next/link";
+import { useEffect, useRef, useState } from "react";
+import { isUnlocked, levels as allLevels } from "@/content/worlds";
+import type { GameLevel } from "@/game/level";
+import {
+  QUIZ_PASS,
+  boardCost,
+  chosenOption,
+  emptySockets,
+  goalsOf,
+  kitFor,
+  openSlots,
+  runWave,
+  scoreLevel,
+  trayFor,
+  type LevelScore,
+} from "@/game/play";
+import { RUN_SECONDS, type Board, type Frame, type Run, type Slot, type TierState } from "@/game/types";
+import { saveResult, useProgress } from "@/lib/progress";
+
+type Phase = "intro" | "wave" | "quiz" | "done";
+type RunPhase = "build" | "running" | "failed" | "held";
+
+/** "Release" reads as "release" mid-sentence; "ID generator" keeps its capitals. */
+const lowerFirst = (text: string) => text.replace(/^[A-Z](?=[a-z])/, (c) => c.toLowerCase());
+
+const TICK_MS = 140;
+
+const stateStyle: Record<TierState, string> = {
+  missing: "border-dashed border-white/15",
+  idle: "border-white/15 bg-white/5",
+  ok: "border-emerald-400/60 bg-emerald-400/5",
+  hot: "border-amber-300/80 bg-amber-300/10",
+  over: "border-red-400 bg-red-400/10 shake",
+};
+const dotColor: Record<TierState, string> = {
+  missing: "bg-gray-600",
+  idle: "bg-emerald-300",
+  ok: "bg-emerald-300",
+  hot: "bg-amber-300",
+  over: "bg-red-400",
+};
+
+const card = "flex flex-col gap-3 rounded-xl border border-white/15 bg-white/5 p-4";
+const primary =
+  "rounded-xl bg-emerald-500 p-3 text-center font-semibold text-gray-950 active:bg-emerald-400 disabled:opacity-40";
+const secondary = "rounded-xl border border-white/15 p-3 font-medium active:bg-white/10";
+const choice = "rounded-xl border p-3 text-left";
+const emptyBoard = (): Board => ({ bought: {}, choices: {} });
+
+function Stars({ count }: { count: number }) {
+  return (
+    <span aria-label={`${count} of 3 stars`} className="font-mono text-2xl">
+      <span className="text-amber-300">{"★".repeat(count)}</span>
+      <span className="text-gray-700">{"★".repeat(3 - count)}</span>
+    </span>
+  );
+}
+
+/** The level as a track: each wave, then the quiz flag. */
+function Track({ level, phase, wave }: { level: GameLevel; phase: Phase; wave: number }) {
+  const steps = [...level.waves.map((_, i) => `Wave ${i + 1}`), "Quiz"];
+  const at = phase === "intro" ? -1 : phase === "wave" ? wave : phase === "quiz" ? level.waves.length : steps.length;
+  return (
+    <ol aria-label="Level progress" className="flex gap-1 text-center">
+      {steps.map((name, i) => (
+        <li key={name} aria-current={i === at ? "step" : undefined} className="flex flex-1 flex-col items-center gap-1">
+          <span className={`h-1.5 w-full rounded-full ${i < at ? "bg-emerald-400" : i === at ? "bg-amber-300" : "bg-white/10"}`} />
+          <span className={`text-[11px] ${i === at ? "font-semibold text-amber-200" : "text-gray-400"}`}>
+            {i === steps.length - 1 ? "🏁 " : ""}
+            {name}
+          </span>
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+/** Plays a run one simulated second at a time and reports when it ends. */
+function usePlayback(run: Run | null, onEnd: (run: Run) => void) {
+  const [second, setSecond] = useState(0);
+  const [playing, setPlaying] = useState(false);
+  const endRef = useRef(onEnd);
+  useEffect(() => {
+    endRef.current = onEnd;
+  });
+
+  useEffect(() => {
+    if (!playing || !run) return;
+    if (second >= RUN_SECONDS - 1 || (run.failedAt !== undefined && second >= run.failedAt + 2)) {
+      const timer = setTimeout(() => {
+        setPlaying(false);
+        endRef.current(run);
+      }, 500);
+      return () => clearTimeout(timer);
+    }
+    const timer = setTimeout(() => setSecond((s) => s + 1), TICK_MS);
+    return () => clearTimeout(timer);
+  }, [playing, run, second]);
+
+  return {
+    second,
+    start() {
+      setSecond(0);
+      setPlaying(true);
+    },
+  };
+}
+
+interface BoardViewProps {
+  level: GameLevel;
+  board: Board;
+  wave: number;
+  editable: boolean;
+  frame?: Frame;
+  running: boolean;
+  picking: string | null;
+  onRemove: (part: string) => void;
+  onPick: (slot: string) => void;
+}
+
+/** The system as tiers you can see: control tiers on top, then users and the request path, with traffic flowing down. */
+function BoardView({ level, board, wave, editable, frame, running, picking, onRemove, onPick }: BoardViewProps) {
+  const kit = kitFor(level);
+  const open = openSlots(level, wave);
+  const offered = new Set([...trayFor(level, wave), ...Object.keys(level.start)]);
+  const used = (tier: string) =>
+    Object.values(kit.parts).some((part) => part.tier === tier && offered.has(part.id)) ||
+    level.slots.some((slot) => slot.tier === tier && open.includes(slot.id));
+  const control = kit.tiers.filter((tier) => tier.lane === "control" && used(tier.id));
+  const traffic = kit.tiers.filter((tier) => tier.lane === "traffic" && (used(tier.id) || tier.id === "data"));
+
+  function tierView(tierId: string, label: string) {
+    const parts = Object.values(kit.parts).filter((part) => part.tier === tierId);
+    const sockets = level.slots.filter((slot) => slot.tier === tierId && open.includes(slot.id));
+    const count = (id: string) => (level.start[id] ?? 0) + (board.bought[id] ?? 0);
+    const placed = parts.some((part) => count(part.id) > 0) || sockets.some((s) => board.choices[s.id]) || tierId === "data";
+    const state: TierState = frame ? (frame.state[tierId] ?? "idle") : placed ? "idle" : "missing";
+    return (
+      <div className={`rounded-xl border p-3 transition-colors ${stateStyle[state]}`} data-testid={`tier-${tierId}`} data-state={state}>
+        <p className="mb-2 font-mono text-[11px] uppercase tracking-widest text-gray-400">{label}</p>
+        <div className="flex flex-wrap gap-2">
+          {tierId === "data" && <span className="rounded-lg bg-white/10 px-2 py-1 text-sm">🗄️ Primary DB</span>}
+          {parts.flatMap((part) => {
+            const total = count(part.id);
+            const fixed = level.start[part.id] ?? 0;
+            const alive = frame ? (frame.alive[part.id] ?? total) : total;
+            const shown = Math.max(total, alive);
+            return Array.from({ length: shown }, (_, i) => {
+              const dead = i >= alive;
+              const extra = i >= total;
+              const removable = editable && i >= fixed && i < total;
+              return (
+                <span
+                  key={`${part.id}-${i}`}
+                  className={`pop flex items-center gap-1 rounded-lg px-2 py-1 text-sm ${
+                    dead ? "bg-red-400/20 text-red-200 line-through" : extra ? "bg-sky-300/15 text-sky-100" : "bg-white/10"
+                  }`}
+                >
+                  <span aria-hidden="true">{dead ? "💥" : part.icon}</span>
+                  {part.name}
+                  {removable && (
+                    <button
+                      type="button"
+                      onClick={() => onRemove(part.id)}
+                      aria-label={`Remove ${part.name}`}
+                      className="ml-1 rounded px-1 text-gray-400 active:bg-white/20"
+                    >
+                      ×
+                    </button>
+                  )}
+                </span>
+              );
+            });
+          })}
+          {sockets.map((slot) => {
+            const option = chosenOption(level, board, slot.id);
+            return (
+              <button
+                key={slot.id}
+                type="button"
+                disabled={!editable}
+                onClick={() => onPick(slot.id)}
+                aria-label={`${slot.label} socket`}
+                aria-expanded={picking === slot.id}
+                className={`flex items-center gap-1 rounded-lg border px-2 py-1 text-sm ${
+                  option ? "border-sky-300/60 bg-sky-300/10" : "socket border-dashed border-amber-300 text-amber-200"
+                }`}
+              >
+                <span aria-hidden="true">{option ? option.icon : "🔌"}</span>
+                {option ? option.name : `${slot.label}: choose`}
+              </button>
+            );
+          })}
+          {!placed && sockets.length === 0 && <span className="text-sm text-gray-500">Empty</span>}
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <section aria-label="Your system" className="flex flex-col items-stretch gap-2">
+      {control.length > 0 && (
+        <div className="grid grid-cols-1 gap-2 rounded-xl border border-white/10 p-2 sm:grid-cols-3">
+          {control.map((tier) => (
+            <div key={tier.id}>{tierView(tier.id, tier.label)}</div>
+          ))}
+        </div>
+      )}
+      <div className="flex flex-col items-stretch">
+        <div className="rounded-xl border border-white/15 bg-white/5 p-2 text-center text-sm text-gray-300">
+          {kit.tiers.some((t) => t.id === "ingest") ? "📱 Apps sending events" : "👥 Users"}
+        </div>
+        {traffic.map((tier) => {
+          const state = frame?.state[tier.id] ?? "idle";
+          return (
+            <div key={tier.id} className="flex flex-col items-stretch">
+              <div className="relative mx-auto h-7 w-px bg-white/20" aria-hidden="true">
+                {running && state !== "missing" && (
+                  <>
+                    <span className={`flow-dot absolute -left-[3px] h-1.5 w-1.5 rounded-full ${dotColor[state]}`} />
+                    <span className={`flow-dot absolute -left-[3px] h-1.5 w-1.5 rounded-full ${dotColor[state]} [animation-delay:0.2s]`} />
+                    <span className={`flow-dot absolute -left-[3px] h-1.5 w-1.5 rounded-full ${dotColor[state]} [animation-delay:0.4s]`} />
+                  </>
+                )}
+              </div>
+              {tierView(tier.id, tier.label)}
+            </div>
+          );
+        })}
+      </div>
+    </section>
+  );
+}
+
+function SocketPicker({
+  slot,
+  board,
+  left,
+  tried,
+  onChoose,
+  onClose,
+}: {
+  slot: Slot;
+  board: Board;
+  left: number;
+  tried: string[];
+  onChoose: (option: string | null) => void;
+  onClose: () => void;
+}) {
+  const current = slot.options.find((o) => o.id === board.choices[slot.id]);
+  return (
+    <section aria-label={`${slot.label} choices`} className="pop flex flex-col gap-2 rounded-xl border border-sky-300/50 bg-sky-300/5 p-3">
+      <p className="font-medium">{slot.question}</p>
+      {slot.options.map((option) => {
+        const affordable = option.cost - (current?.cost ?? 0) <= left;
+        const selected = current?.id === option.id;
+        return (
+          <button
+            key={option.id}
+            type="button"
+            disabled={!affordable && !selected}
+            onClick={() => onChoose(option.id)}
+            aria-label={`Choose ${option.name}`}
+            aria-pressed={selected}
+            className={`${choice} ${selected ? "border-sky-300 bg-sky-300/15" : "border-white/15 bg-white/5"} disabled:opacity-40`}
+          >
+            <span className="flex justify-between gap-2">
+              <span className="font-medium">
+                <span aria-hidden="true">{option.icon} </span>
+                {option.name}
+              </span>
+              <span className="font-mono text-sm text-amber-200">{option.cost ? `$${option.cost}` : "free"}</span>
+            </span>
+            <span className="mt-1 block text-xs text-gray-400">{option.blurb}</span>
+            {tried.includes(option.id) && <span className="mt-1 block text-xs text-red-200">Broke: {option.why}</span>}
+          </button>
+        );
+      })}
+      <div className="flex gap-2">
+        {slot.optional && current && (
+          <button type="button" onClick={() => onChoose(null)} className={`${secondary} flex-1 text-sm`}>
+            Leave it empty
+          </button>
+        )}
+        <button type="button" onClick={onClose} className={`${secondary} flex-1 text-sm`}>
+          Done
+        </button>
+      </div>
+    </section>
+  );
+}
+
+export interface NextLevel {
+  id: string;
+  title: string;
+  world: number;
+}
+
+export function GamePlayer({ level, next }: { level: GameLevel; next?: NextLevel }) {
+  const progress = useProgress();
+  const [phase, setPhase] = useState<Phase>("intro");
+  const [wave, setWave] = useState(0);
+  const [board, setBoard] = useState<Board>(emptyBoard);
+  const [picking, setPicking] = useState<string | null>(null);
+  const [runPhase, setRunPhase] = useState<RunPhase>("build");
+  const [run, setRun] = useState<Run | null>(null);
+  const [tries, setTries] = useState<number[]>(() => level.waves.map(() => 0));
+  const [tried, setTried] = useState<Record<string, string[]>>({});
+  const [question, setQuestion] = useState(0);
+  const [answers, setAnswers] = useState<(number | null)[]>(() => level.quiz.map(() => null));
+  const [firstRight, setFirstRight] = useState<number | null>(null);
+  const [score, setScore] = useState<LevelScore | null>(null);
+  const topRef = useRef<HTMLDivElement>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
+
+  const playback = usePlayback(run, (finished) => {
+    setRunPhase(finished.passed ? "held" : "failed");
+    if (!finished.passed) {
+      // Mark the design choices in play this wave as tried-and-broken, so the picker can say why.
+      for (const id of level.waves[wave].opens ?? []) {
+        const option = board.choices[id];
+        if (option) setTried((t) => ({ ...t, [id]: [...new Set([...(t[id] ?? []), option])] }));
+      }
+    }
+  });
+  const frame = run && runPhase !== "build" ? run.frames[Math.min(playback.second, RUN_SECONDS - 1)] : undefined;
+
+  useEffect(() => {
+    if (runPhase === "failed" || runPhase === "held") panelRef.current?.scrollIntoView?.({ behavior: "smooth", block: "start" });
+  }, [runPhase]);
+
+  const unlocked = isUnlocked(level.id, (id) => (progress[id]?.stars ?? 0) > 0);
+  const index = allLevels.findIndex((l) => l.id === level.id);
+  const previous = index > 0 ? allLevels[index - 1] : undefined;
+
+  if (!unlocked && previous) {
+    return (
+      <div className="flex flex-col gap-4">
+        <Link href="/" className="text-sm text-emerald-400">
+          ← World map
+        </Link>
+        <h1 className="text-2xl font-semibold">Level {level.id} is locked</h1>
+        <p className="text-gray-300">Clear level {previous.id} first.</p>
+        <Link href={`/play/${previous.id}`} className="rounded-xl bg-emerald-500 p-3 text-center font-medium text-gray-950">
+          Play {previous.id}: {previous.title}
+        </Link>
+      </div>
+    );
+  }
+
+  const kit = kitFor(level);
+  const spent = boardCost(level, board, wave);
+  const left = level.budget - spent;
+  const missing = emptySockets(level, board, wave);
+  const current = level.waves[wave];
+  const editable = phase === "wave" && runPhase === "build";
+  const pickingSlot = level.slots.find((slot) => slot.id === picking);
+  const failedAt = run?.failedAt !== undefined ? `0:${String(run.failedAt).padStart(2, "0")}` : "";
+  const quizRight = answers.filter((a, i) => a !== null && level.quiz[i].options[a].correct).length;
+  const quizDone = answers.every((a) => a !== null);
+  const quizPassed = quizRight >= Math.ceil(level.quiz.length * QUIZ_PASS);
+
+  function scrollTop() {
+    topRef.current?.scrollIntoView?.({ behavior: "smooth", block: "start" });
+  }
+
+  function add(part: string) {
+    setBoard((b) => ({ ...b, bought: { ...b.bought, [part]: (b.bought[part] ?? 0) + 1 } }));
+  }
+
+  function remove(part: string) {
+    setBoard((b) => ({ ...b, bought: { ...b.bought, [part]: Math.max(0, (b.bought[part] ?? 0) - 1) } }));
+  }
+
+  function choose(slot: string, option: string | null) {
+    setBoard((b) => {
+      const choices = { ...b.choices };
+      if (option) choices[slot] = option;
+      else delete choices[slot];
+      return { ...b, choices };
+    });
+    setPicking(null);
+  }
+
+  function startRun() {
+    setPicking(null);
+    setRun(runWave(level, board, wave));
+    setTries((t) => t.map((count, i) => (i === wave ? count + 1 : count)));
+    setRunPhase("running");
+    playback.start();
+  }
+
+  function nextWave() {
+    setRunPhase("build");
+    setRun(null);
+    if (wave + 1 < level.waves.length) {
+      setWave(wave + 1);
+    } else {
+      setPhase("quiz");
+      setQuestion(0);
+    }
+    scrollTop();
+  }
+
+  function answer(option: number) {
+    setAnswers((a) => a.map((value, i) => (i === question ? option : value)));
+  }
+
+  function finishQuiz() {
+    const right = firstRight ?? quizRight;
+    if (firstRight === null) setFirstRight(quizRight);
+    if (!quizPassed) {
+      setAnswers(level.quiz.map(() => null));
+      setQuestion(0);
+      scrollTop();
+      return;
+    }
+    const final = scoreLevel({ waveTries: tries, quizRight: right, quizTotal: level.quiz.length });
+    setScore(final);
+    saveResult(level.id, final);
+    setPhase("done");
+    scrollTop();
+  }
+
+  function restart() {
+    setPhase("intro");
+    setWave(0);
+    setBoard(emptyBoard());
+    setRun(null);
+    setRunPhase("build");
+    setTries(level.waves.map(() => 0));
+    setTried({});
+    setAnswers(level.quiz.map(() => null));
+    setFirstRight(null);
+    setQuestion(0);
+    setScore(null);
+    scrollTop();
+  }
+
+  const heldChoices = (level.waves[wave]?.opens ?? [])
+    .map((id) => ({ slot: level.slots.find((s) => s.id === id), option: chosenOption(level, board, id) }))
+    .filter((x) => x.slot && x.option);
+
+  return (
+    <div ref={topRef} className="flex scroll-mt-4 flex-col gap-4">
+      <div className="flex items-center justify-between">
+        <Link href="/" className="text-sm text-emerald-400">
+          ← World map
+        </Link>
+        <span className="font-mono text-xs text-gray-400">
+          Level {level.id}
+          {level.boss ? " · Boss" : ""}
+        </span>
+      </div>
+      <h1 className="text-2xl font-semibold">{level.title}</h1>
+      <Track level={level} phase={phase} wave={wave} />
+
+      {phase === "intro" && (
+        <section className={card} aria-label="The problem">
+          <p className="font-mono text-xs uppercase tracking-widest text-amber-300">The interviewer says</p>
+          <p className="text-lg font-medium">“{level.prompt}”</p>
+          <p className="text-gray-300">{level.brief}</p>
+          <ul className="flex flex-col gap-1 text-sm text-gray-300" aria-label="Requirements">
+            {level.facts.map((fact) => (
+              <li key={fact}>· {fact}</li>
+            ))}
+          </ul>
+          <ul className="flex flex-wrap gap-2" aria-label="Goals">
+            {goalsOf(level).map((goal) => (
+              <li key={goal} className="rounded-full bg-emerald-400/10 px-3 py-1 font-mono text-xs text-emerald-200">
+                {goal}
+              </li>
+            ))}
+          </ul>
+          <p className="text-sm text-gray-400">
+            Survive {level.waves.length} waves by building on the board, then answer {Math.ceil(level.quiz.length * QUIZ_PASS)} of {level.quiz.length} questions to clear the level.
+          </p>
+          <button type="button" className={primary} onClick={() => setPhase("wave")}>
+            Start wave 1 ▶
+          </button>
+        </section>
+      )}
+
+      {phase === "wave" && (
+        <>
+          <section aria-label="This wave" className="rounded-xl border border-amber-300/40 bg-amber-300/5 p-3">
+            <p className="font-mono text-xs uppercase tracking-widest text-amber-300">
+              Wave {wave + 1} of {level.waves.length}
+            </p>
+            <p className="text-lg font-semibold">{current.title}</p>
+            <p className="text-sm text-gray-300">{current.brief}</p>
+            {runPhase === "build" && (current.opens?.length ?? 0) > 0 && (
+              <p className="mt-1 text-sm text-sky-200">
+                New socket on the board: {current.opens?.map((id) => level.slots.find((s) => s.id === id)?.label).join(", ")}. Tap it to choose.
+              </p>
+            )}
+          </section>
+
+          <section aria-label="Status" className="grid grid-cols-4 gap-2 text-center">
+            <div className={`rounded-lg p-2 ${left < 0 ? "bg-red-400/15" : "bg-white/5"}`}>
+              <p className="font-mono text-[11px] uppercase text-gray-400">Coins</p>
+              <p className="font-mono text-sm" data-testid="coins">
+                ${left}
+              </p>
+            </div>
+            <div className="rounded-lg bg-white/5 p-2">
+              <p className="font-mono text-[11px] uppercase text-gray-400">Clock</p>
+              <p className="font-mono text-sm" data-testid="clock">
+                0:{String(frame?.second ?? 0).padStart(2, "0")}
+              </p>
+            </div>
+            {(frame?.gauges ?? [{ label: "Goal", value: goalsOf(level)[0] }, { label: "", value: "" }]).slice(0, 2).map((gauge, i) => (
+              <div key={`${gauge.label}-${i}`} className={`rounded-lg p-2 ${gauge.bad ? "bg-red-400/15" : "bg-white/5"}`}>
+                <p className="font-mono text-[11px] uppercase text-gray-400">{gauge.label}</p>
+                <p className="truncate font-mono text-sm">{gauge.value}</p>
+              </div>
+            ))}
+          </section>
+          <div className="flex items-center gap-2 font-mono text-xs text-gray-400" aria-label="Health">
+            <span aria-hidden="true">❤️</span>
+            <div className="h-2 flex-1 overflow-hidden rounded-full bg-white/10">
+              <div
+                data-testid="health"
+                className={`h-full transition-all ${(frame?.health ?? 1) > 0.5 ? "bg-emerald-400" : (frame?.health ?? 1) > 0 ? "bg-amber-300" : "bg-red-400"}`}
+                style={{ width: `${Math.round((frame?.health ?? 1) * 100)}%` }}
+              />
+            </div>
+          </div>
+
+          {frame?.event && (
+            <p key={frame.second} role="status" className="pop rounded-xl border border-amber-300/60 bg-amber-300/10 p-3 text-center font-medium text-amber-200">
+              {frame.event}
+            </p>
+          )}
+          {frame?.cause && runPhase === "running" && <p className="text-center text-sm text-red-200">{frame.cause}</p>}
+
+          <BoardView
+            level={level}
+            board={board}
+            wave={wave}
+            editable={editable}
+            frame={frame}
+            running={runPhase === "running"}
+            picking={picking}
+            onRemove={remove}
+            onPick={(slot) => setPicking((p) => (p === slot ? null : slot))}
+          />
+
+          {editable && pickingSlot && (
+            <SocketPicker
+              slot={pickingSlot}
+              board={board}
+              left={left}
+              tried={tried[pickingSlot.id] ?? []}
+              onChoose={(option) => choose(pickingSlot.id, option)}
+              onClose={() => setPicking(null)}
+            />
+          )}
+
+          {editable && (
+            <>
+              <section aria-label="Parts" className="flex flex-col gap-2">
+                <h2 className="text-sm font-medium uppercase tracking-widest text-gray-400">Tap to place</h2>
+                <div className="grid grid-cols-2 gap-2">
+                  {trayFor(level, wave).map((id) => {
+                    const part = kit.parts[id];
+                    return (
+                      <button
+                        key={id}
+                        type="button"
+                        disabled={part.cost > left}
+                        onClick={() => add(id)}
+                        aria-label={`Add ${part.name}`}
+                        className="flex flex-col rounded-xl border border-white/15 bg-white/5 p-3 text-left active:bg-white/15 disabled:opacity-40"
+                      >
+                        <span className="flex justify-between gap-2">
+                          <span className="font-medium">
+                            <span aria-hidden="true">{part.icon} </span>
+                            {part.name}
+                          </span>
+                          <span className="font-mono text-sm text-amber-200">${part.cost}</span>
+                        </span>
+                        <span className="mt-1 text-xs text-gray-400">{part.blurb}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </section>
+              <button type="button" className={primary} disabled={missing.length > 0} onClick={startRun}>
+                {missing.length > 0
+                  ? `Fill the ${lowerFirst(level.slots.find((s) => s.id === missing[0])?.label ?? "")} socket first`
+                  : `Run wave ${wave + 1} ▶`}
+              </button>
+            </>
+          )}
+
+          <div ref={panelRef} className="scroll-mt-4">
+            {runPhase === "failed" && (
+              <section className="flex flex-col gap-3 rounded-xl border border-red-400/60 bg-red-400/10 p-4">
+                <p className="text-xl font-semibold text-red-200">💥 Down at {failedAt}</p>
+                <p className="text-gray-100">{run?.cause}</p>
+                {heldChoices.map(({ slot, option }) => (
+                  <p key={slot!.id} className="text-sm text-gray-300">
+                    Your {slot!.label.toLowerCase()}, {option!.name}: {option!.why}
+                  </p>
+                ))}
+                <button type="button" onClick={() => setRunPhase("build")} className="rounded-xl bg-white p-3 font-semibold text-gray-950 active:bg-gray-200">
+                  Fix it and retry
+                </button>
+              </section>
+            )}
+            {runPhase === "held" && (
+              <section className="flex flex-col gap-3 rounded-xl border border-emerald-400/60 bg-emerald-400/5 p-4">
+                <p className="text-xl font-semibold text-emerald-200">✅ Wave {wave + 1} held!</p>
+                {heldChoices.map(({ slot, option }) => (
+                  <p key={slot!.id} className="text-sm text-gray-200">
+                    {option!.correct ? "Right call" : "It held, but it's not the answer to defend"}: {option!.why}
+                  </p>
+                ))}
+                <button type="button" className={primary} onClick={nextWave}>
+                  {wave + 1 < level.waves.length ? `Next: wave ${wave + 2} ▶` : "On to the quiz 🏁"}
+                </button>
+              </section>
+            )}
+          </div>
+        </>
+      )}
+
+      {phase === "quiz" && (
+        <section className={card} aria-label="Quiz">
+          <p className="font-mono text-xs uppercase tracking-widest text-amber-300">
+            Question {question + 1} of {level.quiz.length} · get {Math.ceil(level.quiz.length * QUIZ_PASS)} right to clear
+          </p>
+          <p className="text-lg font-medium">{level.quiz[question].prompt}</p>
+          {level.quiz[question].options.map((option, i) => {
+            const picked = answers[question];
+            const tone =
+              picked === null
+                ? "border-white/15 bg-white/5"
+                : option.correct
+                  ? "border-emerald-400 bg-emerald-400/10"
+                  : picked === i
+                    ? "border-red-400 bg-red-400/10"
+                    : "border-white/10 opacity-60";
+            return (
+              <button key={option.text} type="button" disabled={picked !== null} onClick={() => answer(i)} className={`${choice} ${tone}`}>
+                {option.text}
+              </button>
+            );
+          })}
+          {answers[question] !== null && (
+            <>
+              <p className={level.quiz[question].options[answers[question]!].correct ? "text-emerald-200" : "text-amber-200"}>
+                {level.quiz[question].options[answers[question]!].correct ? "Right. " : "Not quite. "}
+                {level.quiz[question].options[answers[question]!].why ?? level.quiz[question].why}
+                {!level.quiz[question].options[answers[question]!].correct && level.quiz[question].options[answers[question]!].why
+                  ? ` ${level.quiz[question].why}`
+                  : ""}
+              </p>
+              {question + 1 < level.quiz.length ? (
+                <button type="button" className={primary} onClick={() => setQuestion(question + 1)}>
+                  Next question
+                </button>
+              ) : quizDone && quizPassed ? (
+                <button type="button" className={primary} onClick={finishQuiz}>
+                  Clear the level 🏁
+                </button>
+              ) : (
+                <>
+                  <p className="text-amber-200">
+                    You got {quizRight} of {level.quiz.length}. Read the answers above, then try the questions again.
+                  </p>
+                  <button type="button" className={secondary} onClick={finishQuiz}>
+                    Try the quiz again
+                  </button>
+                </>
+              )}
+            </>
+          )}
+        </section>
+      )}
+
+      {phase === "done" && score && (
+        <section className={card} aria-label="Level clear">
+          <div className="flex items-center justify-between">
+            <p className="text-xl font-semibold">Level clear!</p>
+            <Stars count={score.stars} />
+          </div>
+          <table className="w-full text-sm" aria-label="Scorecard">
+            <tbody>
+              {score.lines.map((line) => (
+                <tr key={line.label} className="border-b border-white/5">
+                  <td className="py-1 text-gray-300">{line.label}</td>
+                  <td className={`py-1 text-right font-mono ${line.points === line.max ? "text-emerald-200" : "text-amber-200"}`}>
+                    {line.points} / {line.max}
+                  </td>
+                </tr>
+              ))}
+              <tr>
+                <td className="py-1 font-semibold">Total</td>
+                <td className="py-1 text-right font-mono font-semibold" data-testid="total">
+                  {score.total} / 100
+                </td>
+              </tr>
+            </tbody>
+          </table>
+          <p className="text-sm text-gray-300">
+            <span className="font-mono text-xs uppercase tracking-widest text-gray-400">Remember </span>
+            {level.takeaway}
+          </p>
+          {next ? (
+            <Link href={`/play/${next.id}`} className={primary}>
+              {next.world !== level.world ? `World ${level.world} cleared! Next: ` : "Next: "}
+              {next.id} {next.title}
+            </Link>
+          ) : (
+            <Link href="/" className={primary}>
+              Every world cleared! Back to the map
+            </Link>
+          )}
+          <button type="button" onClick={restart} className={secondary}>
+            Play again
+          </button>
+        </section>
+      )}
+    </div>
+  );
+}

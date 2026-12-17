@@ -1,31 +1,32 @@
 import { describe, expect, it } from "vitest";
-import type { BuildLevel } from "./level";
-import { RUN_SECONDS, buildCost, explainCause, scoreInterview, simulate, type InterviewMarks } from "./engine";
-import { emptyBuild, type Build } from "./parts";
+import { RUN_SECONDS, explainCause, simulate as run, type SimOptions } from "./engine";
+import type { SimEvent, WebSpec } from "./level";
+import { PART_KINDS, emptyBuild, type Build } from "./parts";
 
 const build = (parts: Partial<Build>): Build => ({ ...emptyBuild(), ...parts });
 
-const base: BuildLevel = {
-  id: "t-1",
-  world: 0,
-  number: 1,
-  title: "Test",
-  prompt: "",
-  brief: "",
-  teaches: "",
-  clarify: { pick: 1, questions: [] },
-  facts: [],
-  estimates: [],
+/** A small test level: traffic, free starting parts and launch events. */
+interface TestLevel {
+  traffic: Omit<WebSpec, "p95Ms">;
+  goal: { p95Ms: number };
+  start: Partial<Build>;
+  events: SimEvent[];
+}
+
+const base: TestLevel = {
   traffic: { rps: 2000, staticShare: 0.6, readShare: 0.9, cacheHitRate: 0.8, distanceMs: 40 },
-  goal: { p95Ms: 200, budget: 300 },
+  goal: { p95Ms: 200 },
   start: { server: 1 },
-  palette: ["lb", "limiter", "server", "cache", "cdn", "replica", "queue"],
   events: [],
-  deepDive: { twist: "", question: "", events: [], options: [] },
-  question: { prompt: "", options: [{ text: "a", correct: true, why: "" }] },
-  takeaway: "",
 };
-const level = (changes: Partial<BuildLevel>): BuildLevel => ({ ...base, ...changes });
+const level = (changes: Partial<TestLevel>): TestLevel => ({ ...base, ...changes });
+
+/** Run the level's starting parts plus what was bought, with the level's events unless told otherwise. */
+function simulate(test: TestLevel, bought: Build, options: SimOptions = {}) {
+  const built = emptyBuild();
+  for (const kind of PART_KINDS) built[kind] = (test.start[kind] ?? 0) + bought[kind];
+  return run({ ...test.traffic, p95Ms: test.goal.p95Ms }, built, { events: options.events ?? test.events, mod: options.mod });
+}
 
 describe("simulate", () => {
   it("runs for a fixed number of seconds", () => {
@@ -90,13 +91,6 @@ describe("simulate", () => {
     const result = simulate(far, build({ lb: 1, server: 2 }));
     expect(result.cause).toMatchObject({ kind: "slow", part: "network" });
   });
-
-  it("counts cost and budget", () => {
-    const result = simulate(base, build({ lb: 1, server: 3 }));
-    expect(result.cost).toBe(350);
-    expect(result.underBudget).toBe(false);
-    expect(buildCost(build({ cdn: 1, cache: 1 }))).toBe(140);
-  });
 });
 
 describe("design decisions and twists", () => {
@@ -154,39 +148,6 @@ describe("design decisions and twists", () => {
   it("spikes only the abusive share when told to", () => {
     const abused = level({ traffic: { ...base.traffic, rps: 1000, abuseShare: 0.5 }, events: [{ at: 0, kind: "spike", factor: 3, target: "abuse", label: "" }] });
     expect(simulate(abused, build({ lb: 1, server: 9 })).ticks[0].rps).toBe(2000);
-  });
-});
-
-describe("scoreInterview", () => {
-  const perfect: InterviewMarks = {
-    clarifyUseful: 3,
-    clarifyPick: 3,
-    estimatesRight: 2,
-    estimatesTotal: 2,
-    held: true,
-    underBudget: true,
-    deepDive: "first",
-    followUpRight: true,
-  };
-
-  it("scores each stage like an interviewer's scorecard", () => {
-    const score = scoreInterview(perfect);
-    expect(score.total).toBe(100);
-    expect(score.stars).toBe(3);
-    expect(score.resolved).toBe(30);
-    expect(score.stages.map((s) => s.max)).toEqual([15, 20, 25, 25, 15]);
-  });
-
-  it("drops stars for weaker answers", () => {
-    expect(scoreInterview({ ...perfect, clarifyUseful: 2, deepDive: "later" })).toMatchObject({ total: 85, stars: 2 });
-    expect(scoreInterview({ ...perfect, clarifyUseful: 0, estimatesRight: 0, underBudget: false, deepDive: "wrong", followUpRight: false })).toMatchObject({
-      total: 20,
-      stars: 1,
-    });
-  });
-
-  it("gives nothing when the design never held", () => {
-    expect(scoreInterview({ ...perfect, held: false })).toMatchObject({ total: 0, stars: 0, resolved: 0 });
   });
 });
 
