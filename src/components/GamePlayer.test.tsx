@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getLevel } from "@/content/worlds";
 import { GamePlayer } from "./GamePlayer";
@@ -178,6 +178,43 @@ describe("GamePlayer", () => {
     expect(screen.getByTestId("meter-fleet").textContent).toMatch(/^Last run: /);
     click("Release socket");
     expect(screen.getByRole("button", { name: "Choose All at once" }).textContent).not.toContain("Broke:");
+    expect(screen.queryByRole("button", { name: /Get a clue/ })).toBeNull();
+  });
+
+  it("explains the words: level terms, parts and socket choices", () => {
+    render(<GamePlayer level={getLevel("1-1")!} />);
+    const terms = screen.getByLabelText("Terms in this level");
+    fireEvent.click(within(terms).getByRole("button", { name: "L4 vs L7" }));
+    const sheet = screen.getByRole("dialog", { name: "What is it?" });
+    expect(within(sheet).getByText(/An L4 balancer only sees connections/)).toBeTruthy();
+    click("Got it");
+    expect(screen.queryByRole("dialog")).toBeNull();
+
+    click("Start wave 1 ▶");
+    click("What is Read replica?");
+    expect(within(screen.getByRole("dialog")).getByRole("heading", { name: "Read replica" })).toBeTruthy();
+    click("Got it");
+  });
+
+  it("explains the database types in the feed store socket", () => {
+    unlockAll();
+    render(<GamePlayer level={getLevel("1-3")!} />);
+    click("Start wave 1 ▶");
+    click("Feed store socket");
+    click("ⓘ What do these mean?");
+    const sheet = screen.getByRole("dialog");
+    for (const name of ["SQL database", "Wide-column store", "Document database"]) expect(within(sheet).getByRole("heading", { name })).toBeTruthy();
+  });
+
+  it("gives two clues from the leanest build when you ask", () => {
+    render(<GamePlayer level={getLevel("1-1")!} />);
+    click("Start wave 1 ▶");
+    expect(screen.queryByText(/Clue 1:/)).toBeNull();
+    click("Stuck? Get a clue");
+    expect(screen.getByText(/these tiers on the board: App, Cache and Database/)).toBeTruthy();
+    click("Still stuck? Get clue 2");
+    expect(screen.getByText(/Server ×3, Cache ×1 and Read replica ×1/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Get clue/ })).toBeNull();
   });
 
   it("keeps a level locked until the one before it is cleared", () => {

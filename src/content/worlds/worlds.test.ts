@@ -2,41 +2,7 @@ import { describe, expect, it } from "vitest";
 import { boardCost, budgetFor, kitFor, runWave, trayFor } from "@/game/play";
 import type { Board } from "@/game/types";
 import { getLevel, isUnlocked, levels, nextLevel, worlds } from "./index";
-
-// The leanest build for every level: parts bought on top of the start, with the right answer in
-// every socket. It must hold every wave, cost exactly the level's par, and need every part it buys.
-const leanest: Record<string, Record<string, number>> = {
-  "1-1": { server: 3, cache: 1, replica: 1 },
-  "1-2": { limiter: 1, server: 2 },
-  "1-3": { server: 5, pooler: 1, cache: 1 },
-  "1-4": { cdn: 1, proxy: 1, server: 1, replica: 1 },
-  "1-5": { dns: 1, cdn: 1, lb: 1, server: 4, cache: 1, replica: 1, queue: 1 },
-  "2-1": { staging: 1 },
-  "2-2": {},
-  "2-3": { warm: 1 },
-  "2-4": { health: 1, rollback: 1 },
-  "2-5": { warm: 1, health: 1, alerts: 1 },
-  "3-1": { worker: 5 },
-  "3-2": { kafka: 1, partition: 3 },
-  "3-3": { lake: 1 },
-  "3-4": { registry: 1 },
-  "3-5": { batch: 1, airflow: 1, worker: 1, partition: 1 },
-  "4-1": { replica: 1 },
-  "4-2": { monitor: 1, rollback: 1 },
-  "4-3": { replica: 5 },
-  "4-4": { monitor: 1, pipeline: 1 },
-  "4-5": { replica: 3, monitor: 1, pipeline: 1 },
-  "5-1": { llm: 1 },
-  "5-2": { llm: 2 },
-  "5-3": { llm: 1 },
-  "5-4": { evals: 1, rollback: 1 },
-  "5-5": { llm: 1, evals: 1, rollback: 1 },
-  "6-1": { server: 1 },
-  "6-2": { waf: 1 },
-  "6-3": { server: 1 },
-  "6-4": { fido: 1 },
-  "6-5": { waf: 1, server: 1, fido: 1 },
-};
+import { parBuilds as leanest } from "./par-builds";
 
 const rightChoices = (id: string) =>
   Object.fromEntries(getLevel(id)!.slots.map((slot) => [slot.id, slot.options.find((option) => option.correct)!.id]));

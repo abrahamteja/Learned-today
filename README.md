@@ -13,7 +13,9 @@ System design, played. You solve each level on a board: drop parts into place, p
 3. **Survive the waves:** each level has two or three waves of 30 simulated seconds, such as launch day, a traffic spike, a cache restart, a load balancer dying, a bad deploy or a port scan. Dots flow through the board, each tier shows its numbers ("4,600 / 5,000 req/s · 250 / 300 conns"), and if the build goes down you see when and why ("💥 Down at 0:12", with the cause and why your choice broke). Fix it and run the wave again; the board keeps the numbers from the second it broke.
 4. **Pass the quiz:** three questions on the level's ideas. You need two right to clear the level, and you can retake it.
 
-The score is out of 100: 50 for the waves (full marks for holding a wave on the first try, less on later tries), 20 for a lean build (full marks at par, nothing at 30% over) and 30 for the quiz (first attempt). 90 or more earns three stars, 70 or more two, so three stars need a build close to par. **Senior mode** cuts the budget to par plus 10% and hides the hints: a failure shows only the numbers on each tier. The first level of every world is open from the start, so you can begin anywhere; the rest unlock once you clear the one before.
+The score is out of 100: 50 for the waves (full marks for holding a wave on the first try, less on later tries), 20 for a lean build (full marks at par, nothing at 30% over) and 30 for the quiz (first attempt). 90 or more earns three stars, 70 or more two, so three stars need a build close to par. **Senior mode** cuts the budget to par plus 10% and hides the hints and clues: a failure shows only the numbers on each tier.
+
+You don't need to know the words going in. Each level lists the terms it uses, every part and socket has a **What is it?** card (what it is, an everyday comparison, and when you'd use it), and if you're stuck, two **clues** read from the level's leanest build: first which tiers need parts, then which parts. The [glossary](src/content/glossary.ts) covers nearly 100 terms, from L4 vs L7 and 401 vs 403 to mTLS, partition keys and dynamic batching, and the game shows it all at `/glossary`. The first level of every world is open from the start, so you can begin anywhere; the rest unlock once you clear the one before.
 
 ## Worlds
 
@@ -49,7 +51,7 @@ A level is a typed object in [`src/content/worlds`](src/content/worlds), checked
 - **waves:** each wave's title, brief and events, and which sockets it opens.
 - **quiz** and **takeaway:** three questions with one right answer each, and the line to remember.
 
-Add the level's leanest build to [`worlds.test.ts`](src/content/worlds/worlds.test.ts), and the tests check it costs par and can be beaten only the right way. The problems are classic interview topics; the content is written for this game.
+Add the level's leanest build to [`par-builds.ts`](src/content/worlds/par-builds.ts), and the tests check it costs par and can be beaten only the right way; the clues read it too. If the level uses a word the glossary doesn't have, add the term, and the tests check every part on the board is explained. The problems are classic interview topics; the content is written for this game.
 
 ## Stack
 

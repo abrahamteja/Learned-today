@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { NextUp, ProgressSummary, WorldMap, type MapWorld } from "@/components/Progress";
 import { levels, worlds } from "@/content/worlds";
 
@@ -42,6 +43,13 @@ export default function Home() {
             </li>
           ))}
         </ol>
+        <p className="text-sm text-gray-300">
+          New to a term like L4 load balancer, 401 or mTLS? Every level explains its words, and the{" "}
+          <Link href="/glossary" className="text-emerald-400 underline underline-offset-2">
+            glossary
+          </Link>{" "}
+          has them all.
+        </p>
       </section>
 
       <WorldMap worlds={map} />
