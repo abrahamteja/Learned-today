@@ -4,7 +4,7 @@ export default function manifest(): MetadataRoute.Manifest {
   return {
     name: "Learned Today",
     short_name: "Learned Today",
-    description: "Fix broken systems and learn infrastructure, ML, AI and security.",
+    description: "Build systems that survive real traffic. System design practice, played.",
     start_url: "/",
     display: "standalone",
     background_color: "#0b0f19",
