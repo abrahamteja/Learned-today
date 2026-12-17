@@ -1,21 +1,22 @@
 # Learned Today
 
-System design, played. Each level gives you a product, its traffic and a budget. You build the architecture from real parts (load balancers, servers, caches, CDNs, read replicas, queues), run 30 seconds of simulated traffic and watch it hold or fall over. Then a surprise hits, like a server crash or a traffic spike, and an interviewer asks the follow-up question you'd get in a real system design interview. It plays like a level-based game, from a single server up to a boss fight.
+System design, played. Every level is a classic system design interview problem, like a link shortener, a rate limiter or a news feed, played in the same five stages a real interview follows. Your numbers and choices feed a traffic simulation, so a weak design actually falls over.
 
 ## How a level works
 
-1. **Build:** buy parts from the tray within the budget. Some levels start you with parts already in place.
-2. **Run traffic:** the simulation plays second by second. Each tier of the board lights up green, amber or red as it fills. If something breaks, you see when and why ("Servers overloaded: 2,500 requests a second for 2,000 of capacity") and can fix your build and try again.
-3. **Survive the surprise:** every level has one, such as a crashed server, a failed replica or a flash sale.
-4. **Answer the interviewer:** one question about what you just built. Every answer explains why it's right or wrong, and the level ends with one line to remember.
+1. **Clarify:** the interviewer gives you the prompt. Pick the questions worth asking from a list; good ones reveal the scale and behavior, weak ones waste a turn. Then you get the requirements.
+2. **Estimate:** back-of-the-envelope math, such as peak requests a second, storage a year, or how long a short code must be. Every answer shows the working.
+3. **Design:** buy parts within the budget (load balancers, servers, caches, CDNs, read replicas, queues, rate limiters) and run 30 seconds of traffic. Each tier lights up green, amber or red as it fills. If something breaks, you see when and why ("The database can't keep up with reads: 4,554 a second for 1,954") and fix it.
+4. **Deep dive:** a twist hits, like a bulk import, a celebrity post or a replica falling behind, and you choose how the design handles it. Each choice changes the simulation: a hashed ID doubles writes, a shared counter becomes a hot row, reading from any replica shows stale data. You can add parts and try again.
+5. **Wrap-up:** one follow-up question, then a scorecard.
 
-Stars: one for holding, one for staying under budget, one for the right answer. A level unlocks once you have a star on the one before it.
+The scorecard is out of 100: clarify 15, estimate 20, design 25 (holding up, and staying on budget), deep dive 25 (most for the right approach on the first try) and wrap-up 15. 90 or more earns three stars, 70 or more two. A level unlocks once you finish the one before it.
 
 ## Worlds
 
 | World | Levels | Covers |
 | --- | --- | --- |
-| 1. Web scale | 5, playable | Load balancing and health checks, caching and stale data, CDNs, read replicas and replication lag, queues and idempotency |
+| 1. Web scale | 5, playable | Link shortener, rate limiter, news feed, photo sharing, and a sneaker-drop boss |
 | 2. DevOps | Coming | CI/CD, canary deploys, autoscaling, monitoring |
 | 3. Data engineering | Coming | Batch vs streaming, Kafka, warehouse and lake, Airflow |
 | 4. MLOps | Coming | Feature store, training pipeline, model registry, serving |
@@ -30,18 +31,22 @@ The level content lives in [`src/content/worlds`](src/content/worlds). The other
 
 It is meant to teach the shape of each trade-off, not to predict real numbers. Every part has round capacities (a server handles 1,000 requests a second), so you can reason about a build in your head the way you would at a whiteboard.
 
-The tests check every level both ways: the intended build passes on budget, and a build missing the key idea fails.
+Design decisions in the deep dive change the model directly: extra writes per request, a cap on one locked row, a lower cache hit rate, reads forced to the primary, or a correctness flaw such as overselling.
+
+The tests check every level both ways: the intended build passes on budget and a build missing the key idea fails, and in the deep dive only the right approach holds.
 
 ## Writing a level
 
 A level is a typed object in [`src/content/worlds`](src/content/worlds), checked against [`src/sim/level.ts`](src/sim/level.ts):
 
-- **brief** and **teaches:** the story and the idea it practices.
-- **traffic:** requests a second, the share that is static files, the share that is reads, the cache hit rate and network distance.
-- **goal:** the speed target (p95 latency) and the budget.
-- **start** and **palette:** the parts already in place and the parts you can buy.
-- **events:** the surprise, a spike or a part that fails at a given second.
-- **question** and **takeaway:** the interviewer's follow-up, with exactly one right answer, and the line to remember.
+- **prompt** and **brief:** what the interviewer asks, and the scenario in a line.
+- **clarify:** the questions to choose from, each with the interviewer's answer, whether it's worth asking and why. Exactly `pick` of them are.
+- **facts** and **estimates:** the requirements, and the estimation questions with the working.
+- **traffic**, **goal**, **start**, **palette** and **events:** the design run.
+- **deepDive:** the twist's story and events, and the approaches to choose from, each with a `mod` that changes the simulation.
+- **question** and **takeaway:** the follow-up and the line to remember.
+
+The problems are classic interview topics; the content is written for this game.
 
 ## Stack
 

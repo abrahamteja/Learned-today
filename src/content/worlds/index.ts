@@ -14,7 +14,7 @@ export const worlds: World[] = [
   {
     number: 1,
     name: "Web scale",
-    tagline: "Load balancers, caches, CDNs, replicas and queues",
+    tagline: "Classic interview problems: shorteners, rate limits, feeds, photos, flash sales",
     levels: world1,
     coming: [],
   },

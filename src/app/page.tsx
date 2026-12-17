@@ -2,10 +2,11 @@ import { NextUp, ProgressSummary, WorldMap, type MapWorld } from "@/components/P
 import { levels, worlds } from "@/content/worlds";
 
 const steps = [
-  { title: "Build", body: "Tap parts to add them: load balancers, caches, CDNs, replicas, queues. Each one costs coins." },
-  { title: "Run traffic", body: "Watch requests flow. Anything that can't keep up turns red and breaks." },
-  { title: "Survive the surprise", body: "Mid-run, a server dies or traffic spikes. Your design has to hold." },
-  { title: "Answer the interviewer", body: "One tradeoff question per level, the kind system design interviews ask." },
+  { title: "Clarify", body: "Pick the questions worth asking. The interviewer's answers set the scale." },
+  { title: "Estimate", body: "Back-of-the-envelope math: requests a second, storage, code length." },
+  { title: "Design", body: "Buy parts within the budget and run real traffic through them." },
+  { title: "Deep dive", body: "A twist hits. Your design decision decides whether it holds." },
+  { title: "Wrap-up", body: "One follow-up question, then a scorecard for every stage." },
 ];
 
 export default function Home() {
@@ -24,7 +25,7 @@ export default function Home() {
         <p className="font-mono text-xs uppercase tracking-widest text-emerald-400">System design, played</p>
         <h1 className="text-3xl font-semibold">Learned Today</h1>
         <p className="text-base text-gray-300">
-          Build systems that survive real traffic, one level at a time. Every level is an architecture idea interviewers ask about.
+          Every level is a real system design interview problem, played in five stages, with traffic that tests your design.
         </p>
       </header>
 
@@ -33,7 +34,7 @@ export default function Home() {
 
       <section className="flex flex-col gap-3">
         <h2 className="text-sm font-medium uppercase tracking-widest text-gray-400">How a level works</h2>
-        <ol className="grid grid-cols-2 gap-2">
+        <ol className="grid grid-cols-2 gap-2 [&>li:last-child]:col-span-2">
           {steps.map((step, index) => (
             <li key={step.title} className="rounded-xl border border-white/10 p-3">
               <span className="font-mono text-xs text-amber-300">{index + 1}</span>

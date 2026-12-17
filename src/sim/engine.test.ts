@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { BuildLevel } from "./level";
-import { RUN_SECONDS, buildCost, explainCause, scoreBuild, simulate } from "./engine";
+import { RUN_SECONDS, buildCost, explainCause, scoreInterview, simulate, type InterviewMarks } from "./engine";
 import { emptyBuild, type Build } from "./parts";
 
 const build = (parts: Partial<Build>): Build => ({ ...emptyBuild(), ...parts });
@@ -10,13 +10,18 @@ const base: BuildLevel = {
   world: 0,
   number: 1,
   title: "Test",
+  prompt: "",
   brief: "",
   teaches: "",
+  clarify: { pick: 1, questions: [] },
+  facts: [],
+  estimates: [],
   traffic: { rps: 2000, staticShare: 0.6, readShare: 0.9, cacheHitRate: 0.8, distanceMs: 40 },
   goal: { p95Ms: 200, budget: 300 },
   start: { server: 1 },
-  palette: ["lb", "server", "cache", "cdn", "replica", "queue"],
+  palette: ["lb", "limiter", "server", "cache", "cdn", "replica", "queue"],
   events: [],
+  deepDive: { twist: "", question: "", events: [], options: [] },
   question: { prompt: "", options: [{ text: "a", correct: true, why: "" }] },
   takeaway: "",
 };
@@ -31,7 +36,7 @@ describe("simulate", () => {
     const result = simulate(base, emptyBuild());
     expect(result.passed).toBe(false);
     expect(result.failedAt).toBe(0);
-    expect(result.cause).toEqual({ kind: "app", load: 2000, capacity: 1000 });
+    expect(result.cause).toEqual({ kind: "app", load: 2000, capacity: 1000, abuse: 0 });
   });
 
   it("sends all traffic to one box when there's no load balancer", () => {
@@ -69,12 +74,15 @@ describe("simulate", () => {
     expect(simulate(readHeavy, build({ lb: 1, server: 4, replica: 3 })).passed).toBe(true);
   });
 
-  it("fails writes past the primary unless a queue absorbs them", () => {
-    const writeHeavy = level({ traffic: { ...base.traffic, staticShare: 0, readShare: 0.4, rps: 2000 } });
-    expect(simulate(writeHeavy, build({ lb: 1, server: 2 })).cause?.kind).toBe("db-writes");
-    const queued = simulate(writeHeavy, build({ lb: 1, server: 2, queue: 1, replica: 1 }));
+  it("fails a write burst past the primary unless a queue absorbs it", () => {
+    const bursty = level({
+      traffic: { ...base.traffic, staticShare: 0, rps: 1000 },
+      events: [{ at: 5, kind: "burst", writes: 1500, until: 10, label: "import" }],
+    });
+    expect(simulate(bursty, build({ lb: 1, server: 1, cache: 1 })).cause?.kind).toBe("db-writes");
+    const queued = simulate(bursty, build({ lb: 1, server: 1, cache: 1, queue: 1 }));
     expect(queued.passed).toBe(true);
-    expect(queued.ticks.at(-1)!.backlog).toBeGreaterThan(0);
+    expect(queued.ticks[9].backlog).toBeGreaterThan(0);
   });
 
   it("is too slow when users are far and nothing helps", () => {
@@ -91,21 +99,103 @@ describe("simulate", () => {
   });
 });
 
-describe("scoreBuild", () => {
-  const passed = simulate(base, build({ lb: 1, server: 2 }));
-  it("gives a star each for holding, budget and the question", () => {
-    expect(scoreBuild(passed, true)).toEqual({ total: 100, stars: 3, resolved: 30 });
-    expect(scoreBuild(passed, false)).toEqual({ total: 75, stars: 2, resolved: 30 });
-    expect(scoreBuild(simulate(base, build({ lb: 1, server: 3 })), true)).toEqual({ total: 75, stars: 2, resolved: 30 });
+describe("design decisions and twists", () => {
+  const readHeavy = level({ traffic: { ...base.traffic, staticShare: 0, rps: 3000 } });
+  const solid = build({ lb: 1, server: 4, cache: 1, replica: 1 });
+  const burst = [{ at: 5, kind: "burst" as const, writes: 500, until: 15, label: "import" }];
+
+  it("runs the twist's events instead of the level's", () => {
+    const result = simulate(readHeavy, solid, { events: burst });
+    expect(result.passed).toBe(true);
+    expect(result.ticks[5].event).toBe("import");
   });
-  it("gives nothing for a system that went down", () => {
-    expect(scoreBuild(simulate(base, emptyBuild()), true)).toEqual({ total: 0, stars: 0, resolved: 0 });
+
+  it("multiplies writes by their cost", () => {
+    expect(simulate(readHeavy, solid, { events: burst, mod: { writeCost: 3 } }).cause?.kind).toBe("db-writes");
+  });
+
+  it("caps writes on a hot row, even behind a queue", () => {
+    expect(simulate(readHeavy, solid, { events: burst, mod: { writeCap: 200 } }).cause?.kind).toBe("hot-row");
+    const queued = simulate(readHeavy, build({ lb: 1, server: 4, cache: 1, replica: 1, queue: 1 }), { events: burst, mod: { writeCap: 200 } });
+    expect(queued.cause?.kind).toBe("hot-row");
+  });
+
+  it("lets a queue fall too far behind", () => {
+    const flood = [{ at: 2, kind: "burst" as const, writes: 2000, until: 20, label: "flood" }];
+    const result = simulate(readHeavy, build({ lb: 1, server: 4, cache: 1, replica: 1, queue: 1 }), { events: flood });
+    expect(result.cause?.kind).toBe("backlog");
+  });
+
+  it("drowns the database when the cache stops helping", () => {
+    expect(simulate(readHeavy, solid, { mod: { cacheHitRate: 0.1 } }).cause?.kind).toBe("db-reads");
+  });
+
+  it("overloads the primary when every read must go there", () => {
+    const busy = simulate(readHeavy, build({ lb: 1, server: 4, replica: 3 }), { mod: { primaryReadShare: 1 } });
+    expect(busy.cause).toMatchObject({ kind: "db-reads", primary: true });
+  });
+
+  it("fails on a correctness flaw from the first surprise on", () => {
+    const result = simulate(readHeavy, solid, { events: burst, mod: { flaw: "Oversold." } });
+    expect(result.failedAt).toBe(5);
+    expect(result.cause).toEqual({ kind: "flaw", text: "Oversold." });
+  });
+
+  it("turns abusive traffic away only with a rate limiter", () => {
+    const abused = level({ traffic: { ...base.traffic, staticShare: 0, rps: 4000, abuseShare: 0.5 } });
+    expect(simulate(abused, build({ lb: 1, server: 2, cache: 1 })).cause).toMatchObject({ kind: "app", abuse: 2000 });
+    const limited = simulate(abused, build({ lb: 1, server: 2, cache: 1, limiter: 1 }));
+    expect(limited.passed).toBe(true);
+    expect(limited.ticks[0].errorRate).toBe(0);
+    expect(simulate(abused, build({ lb: 1, server: 2, cache: 1, limiter: 1 }), { mod: { abuseLeak: 0.8 } }).cause?.kind).toBe("app");
+    expect(simulate(abused, build({ lb: 1, server: 2, cache: 1, limiter: 1 }), { mod: { limiterDbWrites: 1 } }).cause?.kind).toBe("db-writes");
+  });
+
+  it("spikes only the abusive share when told to", () => {
+    const abused = level({ traffic: { ...base.traffic, rps: 1000, abuseShare: 0.5 }, events: [{ at: 0, kind: "spike", factor: 3, target: "abuse", label: "" }] });
+    expect(simulate(abused, build({ lb: 1, server: 9 })).ticks[0].rps).toBe(2000);
+  });
+});
+
+describe("scoreInterview", () => {
+  const perfect: InterviewMarks = {
+    clarifyUseful: 3,
+    clarifyPick: 3,
+    estimatesRight: 2,
+    estimatesTotal: 2,
+    held: true,
+    underBudget: true,
+    deepDive: "first",
+    followUpRight: true,
+  };
+
+  it("scores each stage like an interviewer's scorecard", () => {
+    const score = scoreInterview(perfect);
+    expect(score.total).toBe(100);
+    expect(score.stars).toBe(3);
+    expect(score.resolved).toBe(30);
+    expect(score.stages.map((s) => s.max)).toEqual([15, 20, 25, 25, 15]);
+  });
+
+  it("drops stars for weaker answers", () => {
+    expect(scoreInterview({ ...perfect, clarifyUseful: 2, deepDive: "later" })).toMatchObject({ total: 85, stars: 2 });
+    expect(scoreInterview({ ...perfect, clarifyUseful: 0, estimatesRight: 0, underBudget: false, deepDive: "wrong", followUpRight: false })).toMatchObject({
+      total: 20,
+      stars: 1,
+    });
+  });
+
+  it("gives nothing when the design never held", () => {
+    expect(scoreInterview({ ...perfect, held: false })).toMatchObject({ total: 0, stars: 0, resolved: 0 });
   });
 });
 
 describe("explainCause", () => {
   it("says what broke in a sentence", () => {
-    expect(explainCause({ kind: "app", load: 2500, capacity: 2000 })).toBe("Servers overloaded: 2,500 requests a second for 2,000 of capacity.");
+    expect(explainCause({ kind: "app", load: 2500, capacity: 2000, abuse: 0 })).toBe("Servers overloaded: 2,500 requests a second for 2,000 of capacity.");
+    expect(explainCause({ kind: "app", load: 5000, capacity: 4000, abuse: 2000 })).toContain("2,000 of them are abusive");
+    expect(explainCause({ kind: "hot-row", load: 900, capacity: 200 })).toContain("same locked row");
+    expect(explainCause({ kind: "slow", p95: 300, goal: 200, part: "db" })).toContain("The database is close to full.");
     expect(explainCause({ kind: "no-lb", servers: 4 })).toContain("no load balancer");
   });
 });
