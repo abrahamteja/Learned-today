@@ -25,6 +25,7 @@ export const devopsKit = kit(
     path: ["entry", "fleet"],
     unitPart: "server",
     unit: "requests",
+    rollouts: true,
   },
   [
     { id: "staging", name: "Staging", tier: "ship", cost: 60, icon: "🧪", blurb: "A copy of production that tries every deploy first", effect: { gate: ["config"] } },
@@ -63,4 +64,90 @@ export const dataKit = kit(
   ],
 );
 
-export const flowKits = { devops: devopsKit, data: dataKit };
+export const mlKit = kit(
+  {
+    tiers: [
+      { id: "train", label: "Train", lane: "control" },
+      { id: "release", label: "Release", lane: "control" },
+      { id: "watch", label: "Watch", lane: "control" },
+      { id: "entry", label: "Front door", lane: "traffic" },
+      { id: "fleet", label: "Model servers", lane: "traffic" },
+    ],
+    path: ["entry", "fleet"],
+    unitPart: "replica",
+    unit: "requests",
+    rollouts: true,
+    quality: true,
+    unitsGauge: "Replicas",
+  },
+  [
+    { id: "pipeline", name: "Training pipeline", tier: "train", cost: 80, icon: "🏭", blurb: "Retrains and tests a model in 3 seconds, instead of 10 by hand", effect: { pipeline: true } },
+    { id: "rollback", name: "Auto-rollback", tier: "release", cost: 50, icon: "⏪", blurb: "Switches back to the last good model the moment the monitor fires", effect: { autoRollback: true } },
+    { id: "monitor", name: "Quality monitor", tier: "watch", cost: 60, icon: "📈", blurb: "Watches predictions for drift and wrong answers, and alerts within a second", effect: { monitor: true } },
+    { id: "gateway", name: "API gateway", tier: "entry", cost: 50, icon: "🔀", blurb: "Takes prediction requests and spreads them over the replicas", effect: { capacity: 50000 } },
+    { id: "replica", name: "Model replica", tier: "fleet", cost: 100, icon: "🧠", blurb: "A server running a copy of the model", effect: { capacity: 1000 } },
+  ],
+);
+
+export const aiKit = kit(
+  {
+    tiers: [
+      { id: "context", label: "Context", lane: "control" },
+      { id: "test", label: "Test", lane: "control" },
+      { id: "watch", label: "Watch", lane: "control" },
+      { id: "entry", label: "LLM gateway", lane: "traffic" },
+      { id: "fleet", label: "Model providers", lane: "traffic" },
+    ],
+    path: ["entry", "fleet"],
+    unitPart: "llm",
+    unit: "requests",
+    quality: true,
+    unitsGauge: "Endpoints",
+    deadNote: "The gateway keeps sending requests to the provider that's down.",
+  },
+  [
+    { id: "evals", name: "Online evals", tier: "watch", cost: 60, icon: "📈", blurb: "A judge model scores a sample of live answers and alerts within a second", effect: { monitor: true } },
+    { id: "rollback", name: "Pin and roll back", tier: "watch", cost: 50, icon: "⏪", blurb: "Pins the model version and switches back to the last good one when evals fire", effect: { autoRollback: true } },
+    { id: "gateway", name: "LLM gateway", tier: "entry", cost: 50, icon: "🚪", blurb: "One place that calls the model providers, with keys, limits and logs", effect: { capacity: 50000 } },
+    { id: "llm", name: "Model endpoint", tier: "fleet", cost: 100, icon: "🤖", blurb: "A provider account whose rate limit is 1,000 requests a second", effect: { capacity: 1000 } },
+  ],
+);
+
+export const secKit = kit(
+  {
+    tiers: [
+      { id: "code", label: "Code", lane: "control" },
+      { id: "keys", label: "Keys", lane: "control" },
+      { id: "identity", label: "Identity", lane: "control" },
+      { id: "entry", label: "Edge", lane: "traffic" },
+      { id: "fleet", label: "Servers", lane: "traffic" },
+    ],
+    path: ["entry", "fleet"],
+    unitPart: "server",
+    unit: "requests",
+  },
+  [
+    {
+      id: "fido",
+      name: "Security keys",
+      tier: "identity",
+      cost: 40,
+      icon: "🔑",
+      blurb: "Phishing-proof sign-in: every employee taps a FIDO2 key",
+      effect: { gate: ["phish"], stops: "The fake page couldn't use the security key, so the stolen password got the attacker nothing." },
+    },
+    {
+      id: "waf",
+      name: "Web firewall",
+      tier: "entry",
+      cost: 80,
+      icon: "🧱",
+      blurb: "Drops bot floods and known attack patterns, like common SQL injection",
+      effect: { filtersBots: true, gate: ["sqli"], stops: "The web firewall matched a known attack pattern and dropped it." },
+    },
+    { id: "lb", name: "Load balancer", tier: "entry", cost: 50, icon: "🔀", blurb: "Spreads traffic over the servers", effect: { capacity: 50000 } },
+    { id: "server", name: "Server", tier: "fleet", cost: 100, icon: "🖥️", blurb: "Handles 1,000 requests a second", effect: { capacity: 1000 } },
+  ],
+);
+
+export const flowKits = { devops: devopsKit, data: dataKit, ml: mlKit, ai: aiKit, sec: secKit };

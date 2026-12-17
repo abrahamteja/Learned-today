@@ -20,6 +20,21 @@ const solutions: Record<string, Board> = {
   "3-3": { bought: { lake: 1 }, choices: { layout: "columnar" } },
   "3-4": { bought: { registry: 1 }, choices: { badrows: "dlq" } },
   "3-5": { bought: { batch: 1, airflow: 1, worker: 1, partition: 1 }, choices: { backfill: "separate" } },
+  "4-1": { bought: { replica: 1 }, choices: { features: "store" } },
+  "4-2": { bought: { monitor: 1, rollback: 1 }, choices: { versions: "registry" } },
+  "4-3": { bought: { replica: 4 }, choices: { serving: "batching" } },
+  "4-4": { bought: { monitor: 1, pipeline: 1 }, choices: { retrain: "alert" } },
+  "4-5": { bought: { replica: 3, monitor: 1, pipeline: 1 }, choices: { release: "shadow", serving: "batching", retrain: "alert" } },
+  "5-1": { bought: { llm: 1 }, choices: { retrieval: "hybrid" } },
+  "5-2": { bought: { llm: 2 }, choices: { failover: "failover" } },
+  "5-3": { bought: { llm: 1 }, choices: { cache: "semantic" } },
+  "5-4": { bought: { evals: 1, rollback: 1 }, choices: { evals: "golden" } },
+  "5-5": { bought: { llm: 1, evals: 1, rollback: 1 }, choices: { retrieval: "hybrid", cache: "semantic", failover: "failover", evals: "golden" } },
+  "6-1": { bought: { server: 1 }, choices: { secrets: "manager" } },
+  "6-2": { bought: { waf: 1 }, choices: { queries: "params" } },
+  "6-3": { bought: { server: 1 }, choices: { keys: "hsm" } },
+  "6-4": { bought: { fido: 1 }, choices: { network: "zero" } },
+  "6-5": { bought: { waf: 1, server: 1, fido: 1 }, choices: { secrets: "manager", queries: "params", network: "zero" } },
 };
 
 // What each level is about: taking one of these off the solution must break a wave.
@@ -39,6 +54,21 @@ const essential: Record<string, string[]> = {
   "3-3": ["lake"],
   "3-4": ["registry"],
   "3-5": ["batch", "airflow", "worker", "partition"],
+  "4-1": ["replica"],
+  "4-2": ["monitor", "rollback"],
+  "4-3": ["replica"],
+  "4-4": ["monitor", "pipeline"],
+  "4-5": ["replica", "monitor", "pipeline"],
+  "5-1": ["llm"],
+  "5-2": ["llm"],
+  "5-3": ["llm"],
+  "5-4": ["evals", "rollback"],
+  "5-5": ["llm", "evals", "rollback"],
+  "6-1": ["server"],
+  "6-2": ["waf"],
+  "6-3": ["server"],
+  "6-4": ["fido"],
+  "6-5": ["waf", "server", "fido"],
 };
 
 const holdsAll = (id: string, board: Board) => {
@@ -47,10 +77,10 @@ const holdsAll = (id: string, board: Board) => {
 };
 
 describe("worlds", () => {
-  it("has six worlds, numbered in order, with the first three playable", () => {
+  it("has six worlds, numbered in order, all playable", () => {
     expect(worlds.map((w) => w.number)).toEqual([1, 2, 3, 4, 5, 6]);
-    expect(worlds.slice(0, 3).map((w) => w.levels.length)).toEqual([5, 5, 5]);
-    for (const world of worlds.slice(0, 3)) {
+    expect(worlds.map((w) => w.levels.length)).toEqual([5, 5, 5, 5, 5, 5]);
+    for (const world of worlds) {
       expect(world.coming).toEqual([]);
       expect(world.levels.at(-1)?.boss).toBe(true);
     }
@@ -139,7 +169,10 @@ describe("worlds", () => {
     expect(isUnlocked("1-3", (id) => cleared.has(id))).toBe(false);
     expect(isUnlocked("2-1", (id) => id === "1-5")).toBe(true);
     expect(nextLevel("1-5")?.id).toBe("2-1");
-    expect(nextLevel("3-5")).toBeUndefined();
+    expect(nextLevel("3-5")?.id).toBe("4-1");
+    expect(nextLevel("4-5")?.id).toBe("5-1");
+    expect(nextLevel("5-5")?.id).toBe("6-1");
+    expect(nextLevel("6-5")).toBeUndefined();
     expect(getLevel("9-9")).toBeUndefined();
   });
 });
