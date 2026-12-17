@@ -160,3 +160,53 @@ describe("explainCause", () => {
     expect(explainCause({ kind: "no-lb", servers: 4 })).toContain("no load balancer");
   });
 });
+
+describe("simulate: the request path", () => {
+  const web = level({ traffic: { rps: 4000, staticShare: 0, readShare: 0.9, cacheHitRate: 0.8, distanceMs: 40 }, start: {} });
+  const fleet = { lb: 1, server: 5, cache: 1, replica: 1 };
+
+  it("sends a dead load balancer's users nowhere until DNS failover stops handing out its address", () => {
+    const kill: SimEvent = { at: 10, kind: "kill", part: "lb", label: "lb died" };
+    const two = simulate(web, build({ ...fleet, lb: 2 }), { events: [kill] });
+    expect(two.passed).toBe(false);
+    expect(two.cause).toEqual({ kind: "front-dead", share: 0.5 });
+    expect(explainCause(two.cause!)).toBe("A front door died and DNS still sends 50% of users to its address.");
+    expect(simulate(web, build({ ...fleet, lb: 2, dns: 1 }), { events: [kill] }).passed).toBe(true);
+  });
+
+  it("runs out of database connections past six servers unless a pooler shares them", () => {
+    const busy = level({ ...web, traffic: { ...web.traffic, rps: 6500 } });
+    const many = simulate(busy, build({ ...fleet, server: 8 }));
+    expect(many.cause).toEqual({ kind: "db-conns", servers: 8, connections: 400, limit: 300 });
+    expect(many.ticks[0].meters.app).toBe("6,500 / 8,000 req/s · 400 / 300 conns");
+    expect(simulate(busy, build({ ...fleet, server: 8, pooler: 1 })).passed).toBe(true);
+  });
+
+  it("lets slow clients tie up servers unless a reverse proxy buffers them", () => {
+    const phones = level({ ...web, traffic: { ...web.traffic, slowShare: 0.3 } });
+    const plain = simulate(phones, build(fleet));
+    expect(plain.cause).toEqual({ kind: "slow-clients", load: 4000, work: 7600, capacity: 5000 });
+    expect(simulate(phones, build({ ...fleet, proxy: 1 })).passed).toBe(true);
+  });
+
+  it("fills the front door: a reverse proxy passes 10,000 requests a second", () => {
+    const big = level({ ...web, traffic: { ...web.traffic, rps: 12000 } });
+    const result = simulate(big, build({ proxy: 1, server: 14, cache: 1, replica: 3, pooler: 1 }));
+    expect(result.cause).toMatchObject({ kind: "entry", capacity: 10000, proxy: true });
+  });
+
+  it("stampedes the database when the cache restarts, unless misses are coalesced", () => {
+    const flush: SimEvent = { at: 8, kind: "flush", label: "cache restarted" };
+    const cold = simulate(web, build(fleet), { events: [flush] });
+    expect(cold.passed).toBe(false);
+    expect(cold.cause).toMatchObject({ kind: "db-reads", cold: true });
+    expect(simulate(web, build(fleet), { events: [flush], mod: { coalesce: true } }).passed).toBe(true);
+  });
+
+  it("adds write capacity with shards, and a database type can change it", () => {
+    const writes = level({ ...web, traffic: { ...web.traffic, readShare: 0.6 } });
+    expect(simulate(writes, build(fleet)).cause).toMatchObject({ kind: "db-writes", capacity: 1000 });
+    expect(simulate(writes, build({ ...fleet, shard: 1 })).passed).toBe(true);
+    expect(simulate(writes, build(fleet), { mod: { primaryQps: 3000 } }).passed).toBe(true);
+  });
+});

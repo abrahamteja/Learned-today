@@ -2,11 +2,14 @@
 
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
+import type { Term } from "@/content/glossary";
+import { cluesFor, levelTerms, partTerms, slotTerms } from "@/content/hints";
 import { isUnlocked, levels as allLevels } from "@/content/worlds";
 import type { GameLevel } from "@/game/level";
 import {
   QUIZ_PASS,
   boardCost,
+  budgetFor,
   chosenOption,
   emptySockets,
   goalsOf,
@@ -19,6 +22,7 @@ import {
 } from "@/game/play";
 import { RUN_SECONDS, type Board, type Frame, type Run, type Slot, type TierState } from "@/game/types";
 import { saveResult, useProgress } from "@/lib/progress";
+import { setSeniorMode, useSeniorMode } from "@/lib/senior";
 
 type Phase = "intro" | "wave" | "quiz" | "done";
 type RunPhase = "build" | "running" | "failed" | "held";
@@ -115,6 +119,9 @@ interface BoardViewProps {
   wave: number;
   editable: boolean;
   frame?: Frame;
+  /** Numbers to show on each tier: this second's while running, or the last run's while you rebuild. */
+  meters?: Record<string, string>;
+  staleMeters?: boolean;
   running: boolean;
   picking: string | null;
   onRemove: (part: string) => void;
@@ -122,7 +129,7 @@ interface BoardViewProps {
 }
 
 /** The system as tiers you can see: control tiers on top, then users and the request path, with traffic flowing down. */
-function BoardView({ level, board, wave, editable, frame, running, picking, onRemove, onPick }: BoardViewProps) {
+function BoardView({ level, board, wave, editable, frame, meters, staleMeters, running, picking, onRemove, onPick }: BoardViewProps) {
   const kit = kitFor(level);
   const open = openSlots(level, wave);
   const offered = new Set([...trayFor(level, wave), ...Object.keys(level.start)]);
@@ -196,6 +203,12 @@ function BoardView({ level, board, wave, editable, frame, running, picking, onRe
           })}
           {!placed && sockets.length === 0 && <span className="text-sm text-gray-500">Empty</span>}
         </div>
+        {meters?.[tierId] && (
+          <p data-testid={`meter-${tierId}`} className={`mt-2 font-mono text-[11px] ${staleMeters ? "text-gray-400" : "text-gray-100"}`}>
+            {staleMeters ? "Last run: " : ""}
+            {meters[tierId]}
+          </p>
+        )}
       </div>
     );
   }
@@ -235,6 +248,37 @@ function BoardView({ level, board, wave, editable, frame, running, picking, onRe
   );
 }
 
+function TermSheet({ terms, onClose }: { terms: Term[]; onClose: () => void }) {
+  return (
+    <div className="fixed inset-0 z-20 flex items-end justify-center bg-black/60 p-3" onClick={onClose}>
+      <section
+        role="dialog"
+        aria-label="What is it?"
+        onClick={(e) => e.stopPropagation()}
+        className="pop flex max-h-[80vh] w-full max-w-md flex-col gap-3 overflow-y-auto rounded-2xl border border-white/15 bg-gray-900 p-4"
+      >
+        {terms.map((t) => (
+          <article key={t.id} className="flex flex-col gap-1">
+            <h2 className="text-lg font-semibold text-gray-50">{t.term}</h2>
+            <p className="text-sm text-gray-100">{t.what}</p>
+            <p className="text-sm text-gray-300">
+              <span className="font-medium text-amber-200">Like: </span>
+              {t.like}
+            </p>
+            <p className="text-sm text-gray-300">
+              <span className="font-medium text-emerald-200">When: </span>
+              {t.when}
+            </p>
+          </article>
+        ))}
+        <button type="button" onClick={onClose} className="rounded-xl bg-white p-3 font-semibold text-gray-950 active:bg-gray-200">
+          Got it
+        </button>
+      </section>
+    </div>
+  );
+}
+
 function SocketPicker({
   slot,
   board,
@@ -242,6 +286,7 @@ function SocketPicker({
   tried,
   onChoose,
   onClose,
+  onExplain,
 }: {
   slot: Slot;
   board: Board;
@@ -249,11 +294,18 @@ function SocketPicker({
   tried: string[];
   onChoose: (option: string | null) => void;
   onClose: () => void;
+  onExplain: (terms: Term[]) => void;
 }) {
   const current = slot.options.find((o) => o.id === board.choices[slot.id]);
+  const terms = slotTerms(slot);
   return (
     <section aria-label={`${slot.label} choices`} className="pop flex flex-col gap-2 rounded-xl border border-sky-300/50 bg-sky-300/5 p-3">
       <p className="font-medium">{slot.question}</p>
+      {terms.length > 0 && (
+        <button type="button" onClick={() => onExplain(terms)} className="self-start text-sm text-sky-200 underline underline-offset-2">
+          ⓘ What do these mean?
+        </button>
+      )}
       {slot.options.map((option) => {
         const affordable = option.cost - (current?.cost ?? 0) <= left;
         const selected = current?.id === option.id;
@@ -301,6 +353,7 @@ export interface NextLevel {
 
 export function GamePlayer({ level, next }: { level: GameLevel; next?: NextLevel }) {
   const progress = useProgress();
+  const senior = useSeniorMode();
   const [phase, setPhase] = useState<Phase>("intro");
   const [wave, setWave] = useState(0);
   const [board, setBoard] = useState<Board>(emptyBoard);
@@ -313,6 +366,8 @@ export function GamePlayer({ level, next }: { level: GameLevel; next?: NextLevel
   const [answers, setAnswers] = useState<(number | null)[]>(() => level.quiz.map(() => null));
   const [firstRight, setFirstRight] = useState<number | null>(null);
   const [score, setScore] = useState<LevelScore | null>(null);
+  const [sheet, setSheet] = useState<Term[] | null>(null);
+  const [clues, setClues] = useState(0);
   const topRef = useRef<HTMLDivElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
 
@@ -327,6 +382,8 @@ export function GamePlayer({ level, next }: { level: GameLevel; next?: NextLevel
     }
   });
   const frame = run && runPhase !== "build" ? run.frames[Math.min(playback.second, RUN_SECONDS - 1)] : undefined;
+  // While you rebuild after a failure, the board keeps the numbers from the second it went down.
+  const lastFrame = run && runPhase === "build" ? run.frames[Math.min(run.failedAt ?? RUN_SECONDS - 1, RUN_SECONDS - 1)] : undefined;
 
   useEffect(() => {
     if (runPhase === "failed" || runPhase === "held") panelRef.current?.scrollIntoView?.({ behavior: "smooth", block: "start" });
@@ -352,8 +409,11 @@ export function GamePlayer({ level, next }: { level: GameLevel; next?: NextLevel
   }
 
   const kit = kitFor(level);
+  const terms = levelTerms(level);
+  const levelClues = cluesFor(level);
   const spent = boardCost(level, board, wave);
-  const left = level.budget - spent;
+  const budget = budgetFor(level, senior);
+  const left = budget - spent;
   const missing = emptySockets(level, board, wave);
   const current = level.waves[wave];
   const editable = phase === "wave" && runPhase === "build";
@@ -418,9 +478,15 @@ export function GamePlayer({ level, next }: { level: GameLevel; next?: NextLevel
       scrollTop();
       return;
     }
-    const final = scoreLevel({ waveTries: tries, quizRight: right, quizTotal: level.quiz.length });
+    const final = scoreLevel({
+      waveTries: tries,
+      quizRight: right,
+      quizTotal: level.quiz.length,
+      spent: boardCost(level, board, level.waves.length - 1),
+      par: level.par,
+    });
     setScore(final);
-    saveResult(level.id, final);
+    saveResult(level.id, final, undefined, senior);
     setPhase("done");
     scrollTop();
   }
@@ -437,6 +503,7 @@ export function GamePlayer({ level, next }: { level: GameLevel; next?: NextLevel
     setFirstRight(null);
     setQuestion(0);
     setScore(null);
+    setClues(0);
     scrollTop();
   }
 
@@ -446,6 +513,7 @@ export function GamePlayer({ level, next }: { level: GameLevel; next?: NextLevel
 
   return (
     <div ref={topRef} className="flex scroll-mt-4 flex-col gap-4">
+      {sheet && <TermSheet terms={sheet} onClose={() => setSheet(null)} />}
       <div className="flex items-center justify-between">
         <Link href="/" className="text-sm text-emerald-400">
           ← World map
@@ -469,15 +537,41 @@ export function GamePlayer({ level, next }: { level: GameLevel; next?: NextLevel
             ))}
           </ul>
           <ul className="flex flex-wrap gap-2" aria-label="Goals">
-            {goalsOf(level).map((goal) => (
+            {goalsOf(level, senior).map((goal) => (
               <li key={goal} className="rounded-full bg-emerald-400/10 px-3 py-1 font-mono text-xs text-emerald-200">
                 {goal}
               </li>
             ))}
           </ul>
+          <div className="flex flex-col gap-2" aria-label="Terms in this level">
+            <p className="text-sm text-gray-300">New to these? Tap a term to see what it is and when you&apos;d use it.</p>
+            <ul className="flex flex-wrap gap-2">
+              {terms.map((t) => (
+                <li key={t.id}>
+                  <button type="button" onClick={() => setSheet([t])} className="rounded-full border border-sky-300/40 bg-sky-300/5 px-3 py-1 text-xs text-sky-100">
+                    {t.term}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </div>
           <p className="text-sm text-gray-400">
             Survive {level.waves.length} waves by building on the board, then answer {Math.ceil(level.quiz.length * QUIZ_PASS)} of {level.quiz.length} questions to clear the level.
+            Par is ${level.par}, the leanest build that holds every wave. Three stars need a build close to par.
           </p>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={senior}
+            onClick={() => setSeniorMode(!senior)}
+            className={`flex items-center justify-between rounded-xl border p-3 text-left text-sm ${senior ? "border-sky-300 bg-sky-300/10" : "border-white/15 bg-white/5"}`}
+          >
+            <span>
+              <span className="font-medium">🎓 Senior mode</span>
+              <span className="block text-xs text-gray-400">Budget is par plus 10%, and failures show only the numbers, not the reasons.</span>
+            </span>
+            <span className="font-mono text-xs">{senior ? "On" : "Off"}</span>
+          </button>
           <button type="button" className={primary} onClick={() => setPhase("wave")}>
             Start wave 1 ▶
           </button>
@@ -489,9 +583,13 @@ export function GamePlayer({ level, next }: { level: GameLevel; next?: NextLevel
           <section aria-label="This wave" className="rounded-xl border border-amber-300/40 bg-amber-300/5 p-3">
             <p className="font-mono text-xs uppercase tracking-widest text-amber-300">
               Wave {wave + 1} of {level.waves.length}
+              {senior ? " · 🎓 Senior" : ""}
             </p>
             <p className="text-lg font-semibold">{current.title}</p>
             <p className="text-sm text-gray-300">{current.brief}</p>
+            <button type="button" onClick={() => setSheet(terms)} className="mt-1 text-sm text-sky-200 underline underline-offset-2">
+              📖 Terms in this level
+            </button>
             {runPhase === "build" && (current.opens?.length ?? 0) > 0 && (
               <p className="mt-1 text-sm text-sky-200">
                 New socket on the board: {current.opens?.map((id) => level.slots.find((s) => s.id === id)?.label).join(", ")}. Tap it to choose.
@@ -535,7 +633,7 @@ export function GamePlayer({ level, next }: { level: GameLevel; next?: NextLevel
               {frame.event}
             </p>
           )}
-          {frame?.cause && runPhase === "running" && <p className="text-center text-sm text-red-200">{frame.cause}</p>}
+          {frame?.cause && runPhase === "running" && !senior && <p className="text-center text-sm text-red-200">{frame.cause}</p>}
 
           <BoardView
             level={level}
@@ -543,6 +641,8 @@ export function GamePlayer({ level, next }: { level: GameLevel; next?: NextLevel
             wave={wave}
             editable={editable}
             frame={frame}
+            meters={frame?.meters ?? lastFrame?.meters}
+            staleMeters={!frame && Boolean(lastFrame)}
             running={runPhase === "running"}
             picking={picking}
             onRemove={remove}
@@ -554,9 +654,10 @@ export function GamePlayer({ level, next }: { level: GameLevel; next?: NextLevel
               slot={pickingSlot}
               board={board}
               left={left}
-              tried={tried[pickingSlot.id] ?? []}
+              tried={senior ? [] : (tried[pickingSlot.id] ?? [])}
               onChoose={(option) => choose(pickingSlot.id, option)}
               onClose={() => setPicking(null)}
+              onExplain={setSheet}
             />
           )}
 
@@ -567,28 +668,55 @@ export function GamePlayer({ level, next }: { level: GameLevel; next?: NextLevel
                 <div className="grid grid-cols-2 gap-2">
                   {trayFor(level, wave).map((id) => {
                     const part = kit.parts[id];
+                    const explain = partTerms(part);
                     return (
-                      <button
-                        key={id}
-                        type="button"
-                        disabled={part.cost > left}
-                        onClick={() => add(id)}
-                        aria-label={`Add ${part.name}`}
-                        className="flex flex-col rounded-xl border border-white/15 bg-white/5 p-3 text-left active:bg-white/15 disabled:opacity-40"
-                      >
-                        <span className="flex justify-between gap-2">
-                          <span className="font-medium">
-                            <span aria-hidden="true">{part.icon} </span>
-                            {part.name}
+                      <div key={id} className="flex flex-col">
+                        <button
+                          type="button"
+                          disabled={part.cost > left}
+                          onClick={() => add(id)}
+                          aria-label={`Add ${part.name}`}
+                          className="flex flex-col rounded-xl border border-white/15 bg-white/5 p-3 text-left active:bg-white/15 disabled:opacity-40"
+                        >
+                          <span className="flex justify-between gap-2">
+                            <span className="font-medium">
+                              <span aria-hidden="true">{part.icon} </span>
+                              {part.name}
+                            </span>
+                            <span className="font-mono text-sm text-amber-200">${part.cost}</span>
                           </span>
-                          <span className="font-mono text-sm text-amber-200">${part.cost}</span>
-                        </span>
-                        <span className="mt-1 text-xs text-gray-400">{part.blurb}</span>
-                      </button>
+                          <span className="mt-1 text-xs text-gray-400">{part.blurb}</span>
+                        </button>
+                        {explain.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => setSheet(explain)}
+                            aria-label={`What is ${part.name}?`}
+                            className="self-start px-1 py-1 text-xs text-sky-200 underline underline-offset-2"
+                          >
+                            ⓘ What is it?
+                          </button>
+                        )}
+                      </div>
                     );
                   })}
                 </div>
               </section>
+              {!senior && (
+                <section aria-label="Clues" className="flex flex-col gap-2">
+                  {levelClues.slice(0, clues).map((clue, i) => (
+                    <p key={clue} className="rounded-xl border border-amber-300/40 bg-amber-300/5 p-3 text-sm text-amber-100">
+                      <span className="font-medium">Clue {i + 1}: </span>
+                      {clue}
+                    </p>
+                  ))}
+                  {clues < levelClues.length && (
+                    <button type="button" onClick={() => setClues(clues + 1)} className={`${secondary} text-sm`}>
+                      {clues === 0 ? "Stuck? Get a clue" : "Still stuck? Get clue 2"}
+                    </button>
+                  )}
+                </section>
+              )}
               <button type="button" className={primary} disabled={missing.length > 0} onClick={startRun}>
                 {missing.length > 0
                   ? `Fill the ${lowerFirst(level.slots.find((s) => s.id === missing[0])?.label ?? "")} socket first`
@@ -601,8 +729,12 @@ export function GamePlayer({ level, next }: { level: GameLevel; next?: NextLevel
             {runPhase === "failed" && (
               <section className="flex flex-col gap-3 rounded-xl border border-red-400/60 bg-red-400/10 p-4">
                 <p className="text-xl font-semibold text-red-200">💥 Down at {failedAt}</p>
-                <p className="text-gray-100">{run?.cause}</p>
-                {heldChoices.map(({ slot, option }) => (
+                {senior ? (
+                  <p className="text-gray-100">Senior mode: no hints. The numbers on each tier show where it broke.</p>
+                ) : (
+                  <p className="text-gray-100">{run?.cause}</p>
+                )}
+                {!senior && heldChoices.map(({ slot, option }) => (
                   <p key={slot!.id} className="text-sm text-gray-300">
                     Your {slot!.label.toLowerCase()}, {option!.name}: {option!.why}
                   </p>
@@ -693,7 +825,10 @@ export function GamePlayer({ level, next }: { level: GameLevel; next?: NextLevel
             <tbody>
               {score.lines.map((line) => (
                 <tr key={line.label} className="border-b border-white/5">
-                  <td className="py-1 text-gray-300">{line.label}</td>
+                  <td className="py-1 text-gray-300">
+                    {line.label}
+                    {line.note && <span className="block text-xs text-gray-400">{line.note}</span>}
+                  </td>
                   <td className={`py-1 text-right font-mono ${line.points === line.max ? "text-emerald-200" : "text-amber-200"}`}>
                     {line.points} / {line.max}
                   </td>

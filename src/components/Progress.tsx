@@ -106,6 +106,11 @@ export function WorldMap({ worlds }: { worlds: MapWorld[] }) {
                       </span>
                       <span className="text-xs text-gray-400">{level.teaches}</span>
                     </span>
+                    {progress[level.id]?.senior && (
+                      <span className="font-mono text-[11px] text-sky-200" aria-label="Cleared in Senior mode">
+                        🎓
+                      </span>
+                    )}
                     {stars > 0 && (
                       <span className="font-mono text-sm" aria-label={`${stars} of 3 stars`}>
                         <span className="text-amber-300">{"★".repeat(stars)}</span>

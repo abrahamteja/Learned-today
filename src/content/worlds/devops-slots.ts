@@ -157,3 +157,39 @@ export const alertSlot: FlowSlot = {
     },
   ],
 };
+
+export const migrationSlot: FlowSlot = {
+  id: "migration",
+  label: "Schema change",
+  tier: "ship",
+  question: "How do you rename a column that running servers still read?",
+  options: [
+    {
+      id: "rename",
+      name: "Rename in one step",
+      icon: "✏️",
+      cost: 0,
+      blurb: "Run ALTER TABLE … RENAME as part of the deploy",
+      why: "During the rollout, old servers still ask for the old column name, and every query they send fails.",
+      mod: { flaw: "Old servers still query orders.total, which no longer exists, so their checkouts fail until the rollout ends." },
+    },
+    {
+      id: "window",
+      name: "Maintenance window",
+      icon: "🚧",
+      cost: 0,
+      blurb: "Take checkout down, migrate, then bring it back",
+      why: "Nothing reads a half-changed table, but checkout is down for the whole migration, far past the error budget.",
+      mod: { flaw: "Checkout was down for the maintenance window, which spent the whole error budget." },
+    },
+    {
+      id: "expand",
+      name: "Expand, then contract",
+      icon: "🪜",
+      cost: 20,
+      blurb: "Add the new column, write both, backfill, switch reads, drop the old one later",
+      correct: true,
+      why: "Old and new servers both work at every step, so the rollout never breaks a request.",
+    },
+  ],
+};

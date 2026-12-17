@@ -73,6 +73,7 @@ export function runWave(level: GameLevel, board: Board, wave: number): Run {
         { label: "Errors", value: pct(tick.errorRate), bad: tick.errorRate > 0.01 },
       ],
       // A run may miss one second in thirty, so two misses empty the bar.
+      meters: tick.meters,
       health: Math.max(0, 1 - failing / 2),
       failing: tick.errorRate,
       event: tick.event,
@@ -87,9 +88,17 @@ export function runWave(level: GameLevel, board: Board, wave: number): Run {
   };
 }
 
+/** Senior mode leaves only a tenth over the leanest build. */
+export const SENIOR_SLACK = 1.1;
+
+/** Money to spend on this level, in normal or Senior mode. */
+export function budgetFor(level: GameLevel, senior = false): number {
+  return senior ? Math.ceil((level.par * SENIOR_SLACK) / 10) * 10 : level.budget;
+}
+
 /** The goals a level shows before you build, a few words each. */
-export function goalsOf(level: GameLevel): string[] {
-  const money = `$${level.budget} to spend`;
+export function goalsOf(level: GameLevel, senior = false): string[] {
+  const money = `$${budgetFor(level, senior)} to spend`;
   if (level.engine === "web") return [`p95 under ${level.spec.p95Ms} ms`, "Hold 29 of 30 seconds", money];
   const what = {
     devops: "of requests succeed",
@@ -110,12 +119,17 @@ export interface LevelMarks {
   /** Right answers on the first try of the quiz. */
   quizRight: number;
   quizTotal: number;
+  /** What the board cost when the last wave held, and what the leanest known build costs. */
+  spent: number;
+  par: number;
 }
 
 export interface ScoreLine {
   label: string;
   points: number;
   max: number;
+  /** A few words on how the points were earned. */
+  note?: string;
 }
 
 export interface LevelScore {
@@ -129,13 +143,27 @@ export interface LevelScore {
 /** Share of quiz answers needed to clear the level. */
 export const QUIZ_PASS = 2 / 3;
 
-/** Score a cleared level out of 100: holding the waves counts most, the quiz reinforces. */
+/** Points for spending close to the leanest build: wasted parts cost stars. */
+export function leanPoints(spent: number, par: number): number {
+  if (spent <= par) return 20;
+  if (spent <= par * 1.15) return 14;
+  if (spent <= par * 1.3) return 8;
+  return 0;
+}
+
+/** Score a cleared level out of 100: holding the waves counts most, then a lean build, then the quiz. */
 export function scoreLevel(marks: LevelMarks): LevelScore {
-  const waveMax = 60 / Math.max(marks.waveTries.length, 1);
+  const waveMax = 50 / Math.max(marks.waveTries.length, 1);
   const waves = marks.waveTries.reduce((sum, tries) => sum + waveMax * (tries <= 1 ? 1 : tries === 2 ? 0.7 : 0.5), 0);
   const lines: ScoreLine[] = [
-    { label: "Waves held", points: Math.round(waves), max: 60 },
-    { label: "Quiz", points: Math.round((40 * marks.quizRight) / Math.max(marks.quizTotal, 1)), max: 40 },
+    { label: "Waves held", points: Math.round(waves), max: 50 },
+    {
+      label: "Lean build",
+      points: leanPoints(marks.spent, marks.par),
+      max: 20,
+      note: marks.spent <= marks.par ? `$${marks.spent}, as lean as it gets` : `$${marks.spent}; the leanest build is $${marks.par}`,
+    },
+    { label: "Quiz", points: Math.round((30 * marks.quizRight) / Math.max(marks.quizTotal, 1)), max: 30 },
   ];
   const total = lines.reduce((sum, line) => sum + line.points, 0);
   const stars = total >= 90 ? 3 : total >= 70 ? 2 : 1;

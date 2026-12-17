@@ -1,5 +1,5 @@
 import type { FlowLevel } from "@/game/level";
-import { cacheSlot, evalsSlot, failoverSlot, retrievalSlot } from "./ai-slots";
+import { cacheSlot, contextSlot, evalsSlot, failoverSlot, retrievalSlot } from "./ai-slots";
 
 // World 5: AI engineering. Build apps on top of model providers: find the right context, survive
 // provider outages, cut calls with a cache, and catch quality drops before users do.
@@ -16,7 +16,7 @@ export const world5: FlowLevel[] = [
     title: "RAG search",
     prompt: "Design a support bot that answers questions from a 3,000-page product manual.",
     brief: "The model doesn't know your manual. Find the right pages and put them in the prompt.",
-    teaches: "Retrieval-augmented generation, keyword and vector search",
+    teaches: "Retrieval-augmented generation, hybrid search, context size and token limits",
     facts: [
       "2,500 questions a second at peak",
       "An endpoint's rate limit is 1,000 requests a second",
@@ -25,10 +25,11 @@ export const world5: FlowLevel[] = [
       "Users notice made-up answers after about 10 seconds",
     ],
     spec: { kit: "ai", rate: 2500, sloPct: 99 },
-    budget: 300,
+    budget: 230,
+    par: 180,
     start: { gateway: 1, llm: 2 },
-    palette: ["llm"],
-    slots: [retrievalSlot],
+    palette: ["llm", "evals", "rollback"],
+    slots: [retrievalSlot, contextSlot],
     waves: [
       {
         title: "In their own words",
@@ -44,6 +45,12 @@ export const world5: FlowLevel[] = [
         events: [
           { at: 6, kind: "change", tags: ["exact"], errorRate: 0.4, silent: true, note: madeUp, label: "\"What does E-4012 mean?\"" },
         ],
+      },
+      {
+        title: "Two questions in one",
+        brief: "From 6 seconds, users ask about two features at once. Decide how much context each prompt gets.",
+        opens: ["context"],
+        events: [{ at: 6, kind: "change", tags: ["multi"], errorRate: 0, label: "\"Can I pair the remote and also turn off auto-update?\"" }],
       },
     ],
     quiz: [
@@ -88,7 +95,8 @@ export const world5: FlowLevel[] = [
       "Providers have outages a few times a year",
     ],
     spec: { kit: "ai", rate: 1800, sloPct: 99 },
-    budget: 350,
+    budget: 280,
+    par: 220,
     start: { gateway: 1, llm: 1 },
     palette: ["llm"],
     slots: [failoverSlot],
@@ -147,7 +155,8 @@ export const world5: FlowLevel[] = [
       "Some answers change, like order status",
     ],
     spec: { kit: "ai", rate: 3000, sloPct: 99 },
-    budget: 300,
+    budget: 200,
+    par: 160,
     start: { gateway: 1, llm: 2 },
     palette: ["llm"],
     slots: [cacheSlot],
@@ -207,7 +216,8 @@ export const world5: FlowLevel[] = [
       "Goal: 98% of answers right",
     ],
     spec: { kit: "ai", rate: 2000, sloPct: 98 },
-    budget: 200,
+    budget: 180,
+    par: 140,
     start: { gateway: 1, llm: 2 },
     palette: ["evals", "rollback"],
     slots: [evalsSlot],
@@ -273,6 +283,7 @@ export const world5: FlowLevel[] = [
     ],
     spec: { kit: "ai", rate: 1800, sloPct: 98 },
     budget: 500,
+    par: 400,
     start: { gateway: 1, llm: 2 },
     palette: ["llm", "evals", "rollback"],
     slots: [retrievalSlot, cacheSlot, failoverSlot, evalsSlot],

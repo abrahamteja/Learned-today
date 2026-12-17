@@ -1,8 +1,12 @@
 import type { WebLevel } from "@/game/level";
+import type { SimEvent } from "@/sim/level";
 import { interview, type InterviewDef } from "./interview";
 
-// World 1: classic system design interview problems. You solve each on the board in two waves:
-// launch traffic, then a twist that needs a design decision. A short quiz ends the level.
+/** Copying new posts into followers' feeds: 1M posts × 300 followers a day, about 3,500 writes a second. */
+const FAN_OUT: SimEvent = { at: 0, kind: "burst", writes: 3500, label: "" };
+
+// World 1: classic system design interview problems. You solve each on the board in waves:
+// launch traffic, a twist that needs a design decision, and sometimes a finale. A short quiz ends the level.
 // Numbers are round on purpose so the estimates can be done in your head.
 
 const defs: InterviewDef[] = [
@@ -34,9 +38,9 @@ const defs: InterviewDef[] = [
       },
     ],
     traffic: { rps: 4600, staticShare: 0, readShare: 0.99, cacheHitRate: 0.8, distanceMs: 40 },
-    goal: { p95Ms: 120, budget: 850 },
+    goal: { p95Ms: 130, budget: 690, par: 550 },
     start: { lb: 1, server: 2 },
-    palette: ["server", "cache", "replica"],
+    palette: ["server", "cache", "replica", "cdn", "queue", "shard"],
     events: [],
     deepDive: {
       twist: "A news site imports its archive: 600 new links a second for 12 seconds, on top of normal traffic.",
@@ -68,6 +72,42 @@ const defs: InterviewDef[] = [
           mod: {},
         },
       ],
+    },
+    finale: {
+      title: "The cache restarts",
+      brief: "At 8 seconds the cache node reboots empty. Every redirect misses until it fills up again.",
+      events: [{ at: 8, kind: "flush", label: "The cache restarted empty!" }],
+      socket: {
+        id: "misses",
+        label: "Cache misses",
+        tier: "cache",
+        question: "Thousands of requests miss the same keys at once. What happens on a miss?",
+        options: [
+          {
+            text: "Each request that misses reads the database and fills the cache",
+            short: "Every miss reads",
+            icon: "🌊",
+            why: "Hundreds of requests for the same popular link all miss together and all hit the database. That's a cache stampede.",
+            mod: {},
+          },
+          {
+            text: "Add random jitter to each key's expiry time",
+            short: "Jitter the TTLs",
+            icon: "🎲",
+            why: "Jitter stops keys from expiring together, but a restart empties them all at once, so the stampede still comes.",
+            mod: {},
+          },
+          {
+            text: "The first miss for a key reads the database; the rest wait for its answer",
+            short: "Single flight",
+            icon: "🎟️",
+            correct: true,
+            cost: 20,
+            why: "One read per popular key instead of hundreds, so the database rides out the cold cache while it fills.",
+            mod: { coalesce: true },
+          },
+        ],
+      },
     },
     question: {
       prompt: "Marketing wants to count every click. Which redirect do you send?",
@@ -117,9 +157,9 @@ const defs: InterviewDef[] = [
       },
     ],
     traffic: { rps: 6000, staticShare: 0, readShare: 0.9, cacheHitRate: 0.7, distanceMs: 40, abuseShare: 0.5 },
-    goal: { p95Ms: 200, budget: 350 },
+    goal: { p95Ms: 200, budget: 300, par: 240 },
     start: { lb: 1, server: 2, cache: 1, replica: 1 },
-    palette: ["limiter", "server"],
+    palette: ["limiter", "server", "proxy", "replica"],
     events: [],
     deepDive: {
       twist: "The scraper notices the 429s and doubles its traffic.",
@@ -175,7 +215,7 @@ const defs: InterviewDef[] = [
     brief: "Feeds are read far more than posts are written. Then a celebrity posts.",
     teaches: "Fan-out on write vs read, the celebrity problem",
     facts: [
-      "10 million people a day, about 10 feed opens each",
+      "20 million people a day, about 10 feed opens each",
       "1 million new posts a day",
       "Most accounts have about 300 followers; a few have tens of millions",
       "New posts show up within seconds",
@@ -184,8 +224,8 @@ const defs: InterviewDef[] = [
     estimates: [
       {
         prompt: "About how many feed opens a second at peak?",
-        options: [{ text: "About 350" }, { text: "About 3,500", correct: true }, { text: "About 35,000" }, { text: "About 350,000" }],
-        math: "10M people × 10 opens = 100M a day. That's about 1,160 a second on average, and peak is 3 times that.",
+        options: [{ text: "About 700" }, { text: "About 7,000", correct: true }, { text: "About 70,000" }, { text: "About 700,000" }],
+        math: "20M people × 10 opens = 200M a day. That's about 2,300 a second on average, and peak is 3 times that.",
       },
       {
         prompt: "If every post is copied into each follower's feed, how many feed inserts a second on average?",
@@ -193,17 +233,49 @@ const defs: InterviewDef[] = [
         math: "1M posts × 300 followers = 300M feed inserts a day, about 3,500 a second. One post becomes 300 writes.",
       },
     ],
-    traffic: { rps: 3600, staticShare: 0, readShare: 0.97, cacheHitRate: 0.9, distanceMs: 40 },
-    goal: { p95Ms: 200, budget: 600 },
-    start: { lb: 1, server: 2 },
-    palette: ["server", "cache", "replica", "queue"],
-    events: [],
+    traffic: { rps: 7000, staticShare: 0, readShare: 0.97, cacheHitRate: 0.9, distanceMs: 40 },
+    goal: { p95Ms: 200, budget: 900, par: 720 },
+    start: { lb: 1, server: 4 },
+    palette: ["server", "pooler", "cache", "replica", "shard", "queue"],
+    events: [FAN_OUT],
+    launch: {
+      id: "store",
+      label: "Feed store",
+      tier: "data",
+      question: "Where do the precomputed feeds live?",
+      options: [
+        {
+          text: "Postgres: one primary takes every feed insert",
+          short: "SQL primary",
+          icon: "🐘",
+          why: "Feed inserts alone are 3,500 a second, and one primary takes about 1,000. You'd need several shards to keep up.",
+          mod: {},
+        },
+        {
+          text: "Cassandra: rows keyed by user, sorted by time, spread over a cluster",
+          short: "Wide-column",
+          icon: "🗃️",
+          correct: true,
+          cost: 100,
+          why: "Appends spread over many nodes by user, so 6,000 writes a second is routine, and reading a feed is one sorted slice.",
+          mod: { primaryQps: 6000 },
+        },
+        {
+          text: "MongoDB: each feed is one document holding a list of post IDs",
+          short: "One doc per feed",
+          icon: "📄",
+          why: "Every insert rewrites a growing document, so one new post costs several writes, and busy feeds hit the size limit.",
+          mod: { primaryQps: 3000, writeCost: 3 },
+        },
+      ],
+    },
     deepDive: {
       twist: "A celebrity with 20 million followers posts, and fans pile in to see it.",
       question: "How does the celebrity's post get into followers' feeds?",
       label: "Feed fan-out",
       tier: "app",
       events: [
+        FAN_OUT,
         { at: 10, kind: "burst", writes: 300, until: 22, label: "A celebrity with 20 million followers just posted!" },
         { at: 10, kind: "spike", factor: 1.2, until: 22, label: "" },
       ],
@@ -257,7 +329,7 @@ const defs: InterviewDef[] = [
     facts: [
       "500,000 uploads a day, about 2 MB each",
       "1 million people a day, about 100 photo views each",
-      "Users are worldwide",
+      "Users are worldwide, and 30% are on slow phone networks",
       "Posters must see their own photo right away",
       "Peak is about 3 times the average",
     ],
@@ -273,10 +345,10 @@ const defs: InterviewDef[] = [
         math: "1 TB a day × 365 days is about 365 TB, which is why photos go in object storage, not the database.",
       },
     ],
-    traffic: { rps: 7000, staticShare: 0.5, readShare: 0.95, cacheHitRate: 0.6, distanceMs: 60 },
-    goal: { p95Ms: 200, budget: 500 },
+    traffic: { rps: 7000, staticShare: 0.5, readShare: 0.95, cacheHitRate: 0.6, distanceMs: 60, slowShare: 0.3 },
+    goal: { p95Ms: 200, budget: 480, par: 380 },
     start: { lb: 1, server: 3, cache: 1 },
-    palette: ["cdn", "server", "replica"],
+    palette: ["cdn", "proxy", "server", "replica", "shard"],
     events: [],
     deepDive: {
       twist: "Replicas run a few seconds behind the primary. People post a photo, open their profile, and it isn't there.",
@@ -352,9 +424,9 @@ const defs: InterviewDef[] = [
       },
     ],
     traffic: { rps: 10000, staticShare: 0.6, readShare: 0.9, cacheHitRate: 0.8, distanceMs: 40 },
-    goal: { p95Ms: 250, budget: 1100 },
+    goal: { p95Ms: 250, budget: 1080, par: 860 },
     start: { lb: 1, server: 2 },
-    palette: ["cdn", "server", "cache", "replica", "queue"],
+    palette: ["dns", "cdn", "lb", "server", "pooler", "cache", "replica", "shard", "queue"],
     events: [{ at: 14, kind: "kill", part: "server", label: "A server crashed under the load!" }],
     deepDive: {
       twist: "The drop opens and thousands of buy orders land in the same few seconds.",
@@ -388,6 +460,14 @@ const defs: InterviewDef[] = [
           why: "Two buyers read '1 left' at the same moment and both get it. You sell pairs you don't have.",
           mod: { flaw: "Two buyers saw the last pair at the same moment and both bought it. You oversold." },
         },
+      ],
+    },
+    finale: {
+      title: "The front door fails",
+      brief: "Mid-drop, at 12 seconds, a load balancer dies. Users whose DNS answer points at it get nothing.",
+      events: [
+        { at: 8, kind: "burst", writes: 800, until: 20, label: "The drop is open! Buy orders are flooding in." },
+        { at: 12, kind: "kill", part: "lb", label: "A load balancer just died!" },
       ],
     },
     question: {

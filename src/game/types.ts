@@ -88,6 +88,8 @@ export interface Frame {
   /** Working copies of each part on the board right now. */
   alive: Record<string, number>;
   gauges: Gauge[];
+  /** What each tier is doing this second, in a few words with numbers, by tier id. */
+  meters?: Record<string, string>;
   /** How much room is left before the run fails, 0 to 1. */
   health: number;
   /** Share of traffic failing this second, 0 to 1. */

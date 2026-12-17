@@ -19,6 +19,8 @@ interface LevelBase {
   facts: string[];
   /** Money to spend on parts and design choices. */
   budget: number;
+  /** What the leanest build that holds every wave costs. Checked by the tests. */
+  par: number;
   /** Parts already on the board. They cost nothing and can't be removed. */
   start: Record<string, number>;
   /** Parts the tray offers from the first wave. */

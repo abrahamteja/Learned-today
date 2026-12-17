@@ -62,6 +62,8 @@ export interface FlowMod {
   retrain?: "nightly" | "hand" | "alert";
   /** Share of requests a cache answers without calling the model. */
   cacheHit?: number;
+  /** The partition key spreads events evenly, so one hot key can't pile onto one partition. */
+  evenKeys?: boolean;
 }
 
 /** shadow: the new model scores a sample of traffic without answering, and only a good one goes live. */
@@ -81,7 +83,9 @@ export type FlowEvent =
   /** Extra events a second to recompute, on top of live traffic. */
   | { at: number; kind: "backfill"; amount: number; until: number; label: string }
   /** Analyst queries start scanning more data. */
-  | { at: number; kind: "scan"; factor: number; label: string };
+  | { at: number; kind: "scan"; factor: number; label: string }
+  /** One key starts sending `share` of all events. Unless the partition key spreads them, they all land on one partition. */
+  | { at: number; kind: "skew"; share: number; label: string };
 
 export interface FlowSpec {
   kit: "devops" | "data" | "ml" | "ai" | "sec";
@@ -353,9 +357,14 @@ export function runFlow(kit: FlowKit, level: FlowLevelInput, board: Board, open:
     const baseUnits = alive[kit.unitPart];
     let unitCap = Math.max(0, (baseUnits + scaled) * perUnit - dip) * (shadowing ? 1 - SHADOW_COST : 1);
     const buffered = has(alive, "buffer");
+    let lanes = 0;
+    let hotShare = 0;
     if (buffered) {
-      const lanes = Object.entries(kit.effects).reduce((sum, [id, e]) => sum + (e.lanes ? e.lanes * alive[id] : 0), 0);
+      lanes = Object.entries(kit.effects).reduce((sum, [id, e]) => sum + (e.lanes ? e.lanes * alive[id] : 0), 0);
       unitCap = Math.min(unitCap, lanes * perUnit);
+      // A hot key sends its share to one partition, which only one worker can read.
+      if (!mod.evenKeys) for (const e of events) if (e.kind === "skew" && second >= e.at) hotShare = Math.max(hotShare, e.share);
+      if (hotShare > 0 && lanes > 1) unitCap = Math.min(unitCap, perUnit / hotShare);
     }
 
     let failed = 0;
@@ -364,6 +373,7 @@ export function runFlow(kit: FlowKit, level: FlowLevelInput, board: Board, open:
     const load: Record<string, number> = {};
     let lag = 0;
     let errorShare = 0;
+    const meters: Record<string, string> = {};
 
     if (kit.unit === "requests") {
       // Front door, then the fleet. Without health checks, dead servers keep their share of users.
@@ -385,6 +395,9 @@ export function runFlow(kit: FlowKit, level: FlowLevelInput, board: Board, open:
       failed = demand * deadShare + overflow + (served + routed * hit) * errorShare + (entryCap === 0 ? demand : 0);
       load[kit.path[0]] = entryCap === 0 ? Infinity : demand / entryCap;
       load[unitTier] = unitCap === 0 ? (toFleet > 0 ? Infinity : 0) : toFleet / unitCap;
+      const per = kit.unit === "requests" ? "req/s" : "/s";
+      meters[kit.path[0]] = entryCap === 0 ? "Nothing takes requests" : `${n(demand)} / ${n(entryCap)} ${per}` + (hit > 0 ? ` · ${Math.round(hit * 100)}% cached` : "");
+      meters[unitTier] = `${n(toFleet)} / ${n(unitCap)} ${per} · ${n(perUnit)} each`;
 
       if (entryCap === 0) notes.push("Nothing is taking requests at the front door.");
       if (deadShare * demand > 0.001 * demand) notes.push(kit.deadNote ?? "The load balancer keeps sending users to the server that died.");
@@ -443,6 +456,10 @@ export function runFlow(kit: FlowKit, level: FlowLevelInput, board: Board, open:
       lag = (liveCap > 0 ? backlog / liveCap : backlog > 0 ? Infinity : 0) + lagFloor;
       if (!buffered && incoming > liveCap + 0.001)
         notes.push(`Workers can't keep up and nothing holds the overflow: ${n(incoming - liveCap)} events a second are lost.`);
+      if (buffered && hotShare > 0 && lanes > 1 && incoming > liveCap + 0.001)
+        notes.push(
+          `One key sends ${Math.round(hotShare * 100)}% of events to a single partition, and one worker reads it at ${n(perUnit)} a second.`,
+        );
 
       const storeCap = tierCapacity(alive, kit.path[2]);
       const storeLoad =
@@ -468,6 +485,11 @@ export function runFlow(kit: FlowKit, level: FlowLevelInput, board: Board, open:
       load[kit.path[0]] = ingestCap === 0 ? Infinity : demand / ingestCap;
       load[unitTier] = liveCap === 0 ? (incoming > 0 ? Infinity : 0) : (buffered ? processed + backlog : incoming) / liveCap;
       load[kit.path[2]] = storeCap === 0 ? Infinity : storeLoad / storeCap;
+      meters[kit.path[0]] =
+        `${n(demand)} / ${n(ingestCap)} events/s` + (buffered ? ` · ${lanes} partition${lanes === 1 ? "" : "s"}` : "") + (backlog > 0 ? ` · ${n(backlog)} waiting` : "");
+      meters[unitTier] =
+        `${n(incoming)} / ${n(liveCap)} events/s` + (hotShare > 0 && lanes > 1 ? ` · hot partition ${Math.round(hotShare * 100)}%` : "");
+      meters[kit.path[2]] = `${n(storeLoad)} / ${n(storeCap)} work/s`;
     }
 
     const failShare = demand === 0 ? 0 : Math.min(1, failed / demand);
@@ -493,7 +515,7 @@ export function runFlow(kit: FlowKit, level: FlowLevelInput, board: Board, open:
           ? `Live data has stopped flowing. The goal is at most ${spec.maxLagS} seconds behind.`
           : lag > 3600
             ? `The dashboard is ${lag >= 86400 ? "a day" : "hours"} behind. The goal is ${spec.maxLagS} seconds.`
-            : `The data is ${Math.round(lag)} seconds behind. The goal is ${spec.maxLagS}.`;
+            : `${notes.find((note) => note.startsWith("One key")) ?? ""} The data is ${Math.round(lag)} seconds behind. The goal is ${spec.maxLagS}.`.trim();
       else if (kit.unit === "events" && notes.some((note) => note.startsWith("The backfill"))) cause = notes.find((note) => note.startsWith("The backfill"));
       else if (mod.flaw && second >= flawAt) cause = mod.flaw;
       if (cause) {
@@ -528,6 +550,7 @@ export function runFlow(kit: FlowKit, level: FlowLevelInput, board: Board, open:
       state,
       alive: { ...alive, [kit.unitPart]: baseUnits + scaled },
       gauges,
+      meters,
       health: Math.max(0, 1 - used / budget),
       failing: failShare,
       event: labels.join(" ") || undefined,

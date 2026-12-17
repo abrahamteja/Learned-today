@@ -178,3 +178,23 @@ describe("runFlow for security", () => {
     expect(runSite([bots], { waf: 1 }).passed).toBe(true);
   });
 });
+
+describe("runFlow numbers and partition keys", () => {
+  it("shows each tier's load against its capacity", () => {
+    const frame = run(web, []).frames[0];
+    expect(frame.meters).toMatchObject({ entry: "3,000 / 50,000 req/s", fleet: "3,000 / 4,000 req/s · 1,000 each" });
+    expect(run(pipe, []).frames[0].meters).toMatchObject({ ingest: "3,000 / 20,000 events/s", process: "3,000 / 4,000 events/s" });
+  });
+
+  it("piles a hot key onto one partition unless the key spreads events evenly", () => {
+    const logged: FlowLevelInput = { ...pipe, spec: { ...pipe.spec, rate: 4000, maxLagS: 20 }, start: { ...pipe.start, kafka: 1, partition: 3 } };
+    // 4 partitions, 4 workers: 4,000 a second, until one key sends 45% to one partition and one worker.
+    const skew: FlowEvent = { at: 5, kind: "skew", share: 0.45, label: "partner" };
+    const hot = run(logged, [skew]);
+    expect(hot.passed).toBe(false);
+    expect(hot.cause).toMatch(/^One key sends 45% of events to a single partition/);
+    expect(hot.frames[6].meters?.process).toContain("hot partition 45%");
+    const even = runFlow(dataKit, { ...logged, slots: [{ id: "key", label: "Key", tier: "ingest", question: "?", options: [{ id: "user", name: "User", icon: "👤", cost: 0, blurb: "", why: "", correct: true, mod: { evenKeys: true } }] }] }, { bought: {}, choices: { key: "user" } }, ["key"], [skew]);
+    expect(even.passed).toBe(true);
+  });
+});
