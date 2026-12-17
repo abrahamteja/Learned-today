@@ -91,8 +91,15 @@ export function runWave(level: GameLevel, board: Board, wave: number): Run {
 export function goalsOf(level: GameLevel): string[] {
   const money = `$${level.budget} to spend`;
   if (level.engine === "web") return [`p95 under ${level.spec.p95Ms} ms`, "Hold 29 of 30 seconds", money];
-  const what = { devops: "of requests succeed", data: "of events arrive", ml: "of answers right" }[level.spec.kit];
+  const what = {
+    devops: "of requests succeed",
+    data: "of events arrive",
+    ml: "of answers right",
+    ai: "of answers right",
+    sec: "of requests succeed",
+  }[level.spec.kit];
   const goals = [`${level.spec.sloPct}% ${what}`];
+  if (level.spec.kit === "sec") goals.push("No breaches");
   if (level.spec.maxLagS !== undefined) goals.push(`At most ${level.spec.maxLagS} s behind`);
   return [...goals, money];
 }

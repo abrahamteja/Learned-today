@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { runFlow, type FlowEvent, type FlowLevelInput } from "./flow";
-import { dataKit, devopsKit, mlKit } from "./kits";
+import { aiKit, dataKit, devopsKit, mlKit, secKit } from "./kits";
 import { RUN_SECONDS } from "./types";
 
 const web: FlowLevelInput = { spec: { kit: "devops", rate: 3000, sloPct: 99.5, rollout: "canary" }, start: { lb: 1, server: 4 }, slots: [] };
@@ -125,5 +125,56 @@ describe("runFlow for models", () => {
     const fixed = runFlow(mlKit, alerted, { bought: { monitor: 1, pipeline: 1 }, choices: { retrain: "alert" } }, ["retrain"], [drift]);
     expect(fixed.passed).toBe(true);
     expect(fixed.frames[10].event).toContain("retrained model is live");
+  });
+});
+
+describe("runFlow for AI apps", () => {
+  const app: FlowLevelInput = {
+    spec: { kit: "ai", rate: 1800, sloPct: 99 },
+    start: { gateway: 1, llm: 2 },
+    slots: [
+      {
+        id: "cache",
+        label: "Cache",
+        tier: "entry",
+        question: "?",
+        options: [{ id: "half", name: "Half", icon: "🧠", cost: 0, blurb: "", why: "", mod: { cacheHit: 0.5 } }],
+      },
+    ],
+  };
+  const spike: FlowEvent = { at: 3, kind: "spike", factor: 2, label: "spike" };
+
+  it("lets a cache answer its share without calling the model", () => {
+    expect(runFlow(aiKit, app, board(), [], [spike]).cause).toBe("Endpoints overloaded: 3,600 requests a second for 2,000 of capacity.");
+    expect(runFlow(aiKit, app, { bought: {}, choices: { cache: "half" } }, ["cache"], [spike]).passed).toBe(true);
+  });
+
+  it("explains wrong answers in the change's own words", () => {
+    const madeUp: FlowEvent = { at: 5, kind: "change", tags: ["x"], errorRate: 0.4, silent: true, note: "The bot makes up {pct} of answers.", label: "x" };
+    expect(runFlow(aiKit, app, board(), [], [madeUp]).cause).toBe("The bot makes up 40% of answers.");
+  });
+});
+
+describe("runFlow for security", () => {
+  const site: FlowLevelInput = { spec: { kit: "sec", rate: 2000, sloPct: 99 }, start: { lb: 1, server: 2 }, slots: [] };
+  const runSite = (events: FlowEvent[], bought: Record<string, number> = {}) => runFlow(secKit, site, board(bought), [], events);
+  const phish: FlowEvent = { at: 5, kind: "attack", tags: ["phish"], breach: "They got in.", label: "phish" };
+
+  it("fails the run on a breach, even with healthy servers", () => {
+    const result = runSite([phish]);
+    expect(result.failedAt).toBe(5);
+    expect(result.cause).toBe("They got in.");
+  });
+
+  it("stops an attack with a part whose gate matches", () => {
+    const result = runSite([phish], { fido: 1 });
+    expect(result.passed).toBe(true);
+    expect(result.frames[5].event).toContain("security key");
+  });
+
+  it("drops bot floods at the web firewall", () => {
+    const bots: FlowEvent = { at: 3, kind: "spike", factor: 5, bots: true, label: "bots" };
+    expect(runSite([bots]).passed).toBe(false);
+    expect(runSite([bots], { waf: 1 }).passed).toBe(true);
   });
 });

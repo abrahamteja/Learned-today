@@ -3,6 +3,8 @@ import { world1 } from "./world-1";
 import { world2 } from "./world-2";
 import { world3 } from "./world-3";
 import { world4 } from "./world-4";
+import { world5 } from "./world-5";
+import { world6 } from "./world-6";
 
 export interface World {
   number: number;
@@ -45,16 +47,16 @@ export const worlds: World[] = [
   {
     number: 5,
     name: "AI engineering",
-    tagline: "RAG, gateways, evals and cost",
-    levels: [],
-    coming: ["Vector database", "LLM gateway", "Semantic cache", "Evals", "Boss: the runaway token bill"],
+    tagline: "Build on model providers: retrieval, gateways, caching, evals",
+    levels: world5,
+    coming: [],
   },
   {
     number: 6,
     name: "Security",
-    tagline: "Keys, secrets and the edge",
-    levels: [],
-    coming: ["HSM and key management", "Secrets", "Web firewall", "Zero trust", "Boss: the leaked key"],
+    tagline: "Stay up and keep attackers out: secrets, firewalls, HSMs, zero trust",
+    levels: world6,
+    coming: [],
   },
 ];
 

@@ -31,14 +31,16 @@ export interface FlowEffect {
   batchCapacity?: number;
   /** Retries and reschedules failed batch jobs. */
   orchestrator?: boolean;
-  /** What the event toast says when this gate stops a change. */
-  stops?: string;
+  /** What the event toast says when this gate stops a change or an attack, by tag if it differs. */
+  stops?: string | Record<string, string>;
   /** Watches prediction quality, so it notices wrong answers and drift within a second. */
   monitor?: boolean;
   /** Keeps every model version, so a rollback is a quick switch instead of a retrain. */
   versioned?: boolean;
   /** Retrains and checks a model in a few seconds instead of by hand. */
   pipeline?: boolean;
+  /** Drops bot traffic at the edge. */
+  filtersBots?: boolean;
 }
 
 /** How a design decision changes the system. */
@@ -58,6 +60,8 @@ export interface FlowMod {
   unitCapacity?: number;
   /** What starts a retrain once a model drifts. */
   retrain?: "nightly" | "hand" | "alert";
+  /** Share of requests a cache answers without calling the model. */
+  cacheHit?: number;
 }
 
 /** shadow: the new model scores a sample of traffic without answering, and only a good one goes live. */
@@ -65,10 +69,13 @@ export type Rollout = "all" | "rolling" | "canary" | "bluegreen" | "shadow";
 
 export type FlowEvent =
   /** Load multiplies by factor, reached over `ramp` seconds. */
-  | { at: number; kind: "spike"; factor: number; until?: number; ramp?: number; label: string }
+  | { at: number; kind: "spike"; factor: number; until?: number; ramp?: number; bots?: boolean; label: string }
   | { at: number; kind: "kill"; part: string; label: string }
   /** A deploy or an upstream change. errorRate 0 is a good change. A silent one gives wrong answers, not errors. */
-  | { at: number; kind: "change"; tags: string[]; errorRate: number; silent?: boolean; label: string }
+  /** `note` explains the wrong answers while they last; {pct} becomes their share. */
+  | { at: number; kind: "change"; tags: string[]; errorRate: number; silent?: boolean; note?: string; label: string }
+  /** An attack. Unless a part or a design choice with a matching gate stops it, it's a breach and the run fails. */
+  | { at: number; kind: "attack"; tags: string[]; breach: string; label: string }
   /** A model's answers get worse by `slope` of requests every second until it's retrained. */
   | { at: number; kind: "drift"; slope: number; label: string }
   /** Extra events a second to recompute, on top of live traffic. */
@@ -77,7 +84,7 @@ export type FlowEvent =
   | { at: number; kind: "scan"; factor: number; label: string };
 
 export interface FlowSpec {
-  kit: "devops" | "data" | "ml";
+  kit: "devops" | "data" | "ml" | "ai" | "sec";
   /** Requests or events a second. */
   rate: number;
   /** Availability goal. The error budget is what's left over 30 seconds. */
@@ -106,6 +113,12 @@ export interface FlowKit extends Kit {
   unit: string;
   /** Changes roll out by the chosen rollout, instead of all at once. */
   rollouts?: boolean;
+  /** Failures include wrong answers, not just errors. */
+  quality?: boolean;
+  /** What the gauge calls the units, when it isn't Servers. */
+  unitsGauge?: string;
+  /** What the note says when traffic still goes to a dead unit. */
+  deadNote?: string;
 }
 
 export const UNIT_CAPACITY = 1000;
@@ -134,6 +147,7 @@ interface ChangeState {
   at: number;
   errorRate: number;
   silent: boolean;
+  note?: string;
   tags: string[];
   blocked: boolean;
   detectAt: number;
@@ -165,6 +179,13 @@ function stateOf(load: number, present: boolean): TierState {
   if (load > 1) return "over";
   if (load > 0.8) return "hot";
   return "ok";
+}
+
+/** The toast for a gate that stopped something tagged with `tags`. */
+function stopText(stops: FlowEffect["stops"], tags: string[], fallback: string): string {
+  if (typeof stops === "string") return stops;
+  const tag = tags.find((t) => stops?.[t]);
+  return tag ? stops![tag] : fallback;
 }
 
 const n = (value: number) => Math.round(value).toLocaleString("en-US");
@@ -207,7 +228,8 @@ export function runFlow(kit: FlowKit, level: FlowLevelInput, board: Board, open:
   const flawAt = mod.flaw ? Math.min(...events.map((event) => event.at), RUN_SECONDS) : RUN_SECONDS;
   const unitTier = kit.parts[kit.unitPart].tier;
   const perUnit = mod.unitCapacity ?? spec.unitCapacity ?? UNIT_CAPACITY;
-  const ml = kit.unitPart === "replica";
+  const quality = Boolean(kit.quality);
+  let breach: { at: number; text: string } | undefined;
 
   const alive = { ...units };
   const dead: Record<string, number> = {};
@@ -233,6 +255,14 @@ export function runFlow(kit: FlowKit, level: FlowLevelInput, board: Board, open:
         dead[event.part] = (dead[event.part] ?? 0) + 1;
       } else if (event.kind === "scan") {
         scanFactor *= event.factor;
+      } else if (event.kind === "attack") {
+        const gate = Object.entries(kit.effects).find(
+          ([id, effect]) => alive[id] > 0 && effect.gate?.some((tag) => event.tags.includes(tag)),
+        );
+        const optionGate = optionEffects.find((effect) => effect.gate?.some((tag) => event.tags.includes(tag)));
+        if (optionGate) labels.push(stopText(optionGate.stops, event.tags, "Your design stopped the attack."));
+        else if (gate) labels.push(stopText(gate[1].stops, event.tags, `${kit.parts[gate[0]].name} stopped the attack.`));
+        else breach ??= { at: second, text: event.breach };
       } else if (event.kind === "change") {
         const gate = Object.entries(kit.effects).find(
           ([id, effect]) => alive[id] > 0 && effect.gate?.some((tag) => event.tags.includes(tag)),
@@ -245,8 +275,8 @@ export function runFlow(kit: FlowKit, level: FlowLevelInput, board: Board, open:
         if (gate || optionGate)
           labels.push(
             gate
-              ? (gate[1].stops ?? `${kit.parts[gate[0]].name} stopped it before it shipped.`)
-              : (optionGate?.stops ?? "Tests stopped it before it shipped."),
+              ? stopText(gate[1].stops, event.tags, `${kit.parts[gate[0]].name} stopped it before it shipped.`)
+              : stopText(optionGate?.stops, event.tags, "Tests stopped it before it shipped."),
           );
         else if (caughtInShadow)
           (later[second + SHADOW_S] ??= []).push("The shadow run showed the new model disagreeing, so it never went live.");
@@ -260,6 +290,7 @@ export function runFlow(kit: FlowKit, level: FlowLevelInput, board: Board, open:
           at: second,
           errorRate: event.errorRate,
           silent: Boolean(event.silent),
+          note: event.note,
           tags: event.tags,
           blocked,
           detectAt,
@@ -292,8 +323,13 @@ export function runFlow(kit: FlowKit, level: FlowLevelInput, board: Board, open:
 
     // How much load arrives this second.
     let factor = 1;
+    const filtersBots = has(alive, "filtersBots");
     for (const event of events) {
       if (event.kind !== "spike" || second < event.at || (event.until !== undefined && second >= event.until)) continue;
+      if (event.bots && filtersBots) {
+        if (second === event.at) labels.push("The web firewall is dropping the bot traffic.");
+        continue;
+      }
       const ramp = event.ramp ?? 1;
       factor *= 1 + (event.factor - 1) * Math.min(1, (second - event.at + 1) / ramp);
     }
@@ -335,36 +371,43 @@ export function runFlow(kit: FlowKit, level: FlowLevelInput, board: Board, open:
       const deadServers = dead[kit.unitPart] ?? 0;
       const deadShare = deadServers > 0 && !has(alive, "healthChecks") ? deadServers / (deadServers + baseUnits + scaled) : 0;
       const routed = entryCap === 0 ? 0 : demand * (1 - deadShare);
-      const served = Math.min(routed, unitCap);
-      const overflow = routed - served;
+      // A cache answers its share without calling the model.
+      const hit = mod.cacheHit ?? 0;
+      const toFleet = routed * (1 - hit);
+      const served = Math.min(toFleet, unitCap);
+      const overflow = toFleet - served;
       const badModel = changes.reduce((sum, c) => sum + exposure(c, second) * c.errorRate, 0);
       const drifted = drifts.reduce(
         (sum, d) => sum + (second >= d.at && second < d.fixedAt ? Math.min(0.5, d.slope * (second - d.at + 1)) : 0),
         0,
       );
       errorShare = Math.min(1, badModel + drifted);
-      failed = demand * deadShare + overflow + served * errorShare + (entryCap === 0 ? demand : 0);
+      failed = demand * deadShare + overflow + (served + routed * hit) * errorShare + (entryCap === 0 ? demand : 0);
       load[kit.path[0]] = entryCap === 0 ? Infinity : demand / entryCap;
-      load[unitTier] = unitCap === 0 ? (routed > 0 ? Infinity : 0) : routed / unitCap;
+      load[unitTier] = unitCap === 0 ? (toFleet > 0 ? Infinity : 0) : toFleet / unitCap;
 
       if (entryCap === 0) notes.push("Nothing is taking requests at the front door.");
-      if (deadShare * demand > 0.001 * demand) notes.push("The load balancer keeps sending users to the server that died.");
+      if (deadShare * demand > 0.001 * demand) notes.push(kit.deadNote ?? "The load balancer keeps sending users to the server that died.");
       if (overflow > 0.001 * demand)
         notes.push(
           dip > 0 && served < demand
-            ? `The deploy restarted servers and left ${n(unitCap)} capacity for ${n(routed)} requests a second.`
-            : `Servers overloaded: ${n(routed)} requests a second for ${n(unitCap)} of capacity.`,
+            ? `The deploy restarted servers and left ${n(unitCap)} capacity for ${n(toFleet)} requests a second.`
+            : `${kit.unitsGauge ?? "Servers"} overloaded: ${n(toFleet)} requests a second for ${n(unitCap)} of capacity.`,
         );
       if (shadowing && overflow > 0.001 * demand)
-        notes.unshift(`The shadow run borrowed capacity, leaving ${n(unitCap)} for ${n(routed)} requests a second.`);
+        notes.unshift(`The shadow run borrowed capacity, leaving ${n(unitCap)} for ${n(toFleet)} requests a second.`);
       if (drifted > 0.001)
         notes.push(`The model has drifted: ${pct(drifted)} of its answers are wrong and it hasn't been retrained yet.`);
-      if (badModel > 0.001)
+      if (badModel > 0.001) {
+        const live = changes.find((c) => c.note && exposure(c, second) > 0);
         notes.push(
-          ml
-            ? `The new model gives wrong answers to ${pct(badModel)} of requests and nobody has rolled it back yet.`
-            : `The bad deploy is failing ${pct(errorShare)} of requests and nobody has rolled it back yet.`,
+          live?.note
+            ? live.note.replace("{pct}", pct(badModel))
+            : quality
+              ? `The new model gives wrong answers to ${pct(badModel)} of requests and nobody has rolled it back yet.`
+              : `The bad deploy is failing ${pct(errorShare)} of requests and nobody has rolled it back yet.`,
         );
+      }
     } else {
       // Ingest, process, store. A buffer holds what workers can't take; without one it's dropped.
       const ingestCap = tierCapacity(alive, kit.path[0]);
@@ -442,7 +485,9 @@ export function runFlow(kit: FlowKit, level: FlowLevelInput, board: Board, open:
     }
 
     if (failedAt === undefined) {
-      if (used > budget + 1e-9) cause = notes[0] ?? "The error budget ran out.";
+      if (breach && second >= breach.at) cause = breach.text;
+      else if (mod.flaw && second >= flawAt && used > budget + 1e-9) cause = mod.flaw;
+      else if (used > budget + 1e-9) cause = notes[0] ?? "The error budget ran out.";
       else if (spec.maxLagS !== undefined && lag > spec.maxLagS)
         cause = !Number.isFinite(lag)
           ? `Live data has stopped flowing. The goal is at most ${spec.maxLagS} seconds behind.`
@@ -464,12 +509,13 @@ export function runFlow(kit: FlowKit, level: FlowLevelInput, board: Board, open:
       state[tier.id] = tier.lane === "control" ? (present ? "ok" : "missing") : stateOf(load[tier.id] ?? 0, present || tier.id === unitTier && scaled > 0);
       if (tier.lane === "traffic" && errorShare > 0.05 && tier.id === unitTier) state[tier.id] = "over";
     }
+    if (breach && second >= breach.at) state[unitTier] = "over";
 
     const gauges: Gauge[] =
       kit.unit === "requests"
         ? [
-            { label: ml ? "Failed or wrong" : "Errors", value: pct(failShare), bad: failShare > 0.001 },
-            { label: ml ? "Replicas" : "Servers", value: `${baseUnits + scaled}${booting.length ? ` +${booting.length}` : ""}` },
+            { label: quality ? "Failed or wrong" : "Errors", value: pct(failShare), bad: failShare > 0.001 },
+            { label: kit.unitsGauge ?? "Servers", value: `${baseUnits + scaled}${booting.length ? ` +${booting.length}` : ""}` },
           ]
         : [
             { label: "Behind", value: Number.isFinite(lag) ? (lag > 3600 ? ">1 h" : `${Math.round(lag)} s`) : "∞", bad: spec.maxLagS !== undefined && lag > spec.maxLagS },
