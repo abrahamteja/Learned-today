@@ -5,6 +5,8 @@ import { z } from "zod";
 export interface LevelResult {
   best: number;
   stars: number;
+  /** Cleared at least once in Senior mode. */
+  senior?: boolean;
 }
 
 export interface Run {
@@ -14,6 +16,8 @@ export interface Run {
   total: number;
   stars: number;
   resolved: boolean;
+  /** Played in Senior mode: tighter budget, no hints. */
+  senior?: boolean;
 }
 
 export interface ProgressData {
@@ -31,6 +35,7 @@ export const EMPTY_PROGRESS: ProgressData = { version: 2, best: {}, runs: [] };
 const LevelResultSchema = z.object({
   best: z.number().int().min(0).max(100),
   stars: z.number().int().min(0).max(3),
+  senior: z.boolean().optional(),
 });
 
 const RunSchema = z.object({
@@ -39,6 +44,7 @@ const RunSchema = z.object({
   total: z.number().int().min(0).max(100),
   stars: z.number().int().min(0).max(3),
   resolved: z.boolean(),
+  senior: z.boolean().optional(),
 });
 
 const ProgressSchema = z.object({
@@ -69,8 +75,9 @@ export function parseProgress(raw: string | null): ProgressData {
 /** Add a finished run, keeping the best result for its level. */
 export function recordRun(data: ProgressData, run: Run): ProgressData {
   const previous = data.best[run.levelId];
-  const best =
-    previous && previous.best >= run.total ? data.best : { ...data.best, [run.levelId]: { best: run.total, stars: run.stars } };
+  const kept = previous && previous.best >= run.total ? previous : { best: run.total, stars: run.stars };
+  const senior = Boolean(previous?.senior) || Boolean(run.senior && run.resolved);
+  const best = { ...data.best, [run.levelId]: senior ? { ...kept, senior } : { best: kept.best, stars: kept.stars } };
   return { version: 2, best, runs: [run, ...data.runs].slice(0, MAX_RUNS) };
 }
 
@@ -136,7 +143,9 @@ export function totals(data: ProgressData, playableIds: string[]): Totals {
 export function mergeProgress(a: ProgressData, b: ProgressData): ProgressData {
   const best: Record<string, LevelResult> = { ...a.best };
   for (const [id, result] of Object.entries(b.best)) {
+    const senior = Boolean(best[id]?.senior || result.senior);
     if (!best[id] || best[id].best < result.best) best[id] = result;
+    if (senior) best[id] = { ...best[id], senior };
   }
   const seen = new Set<string>();
   const runs = [...a.runs, ...b.runs]

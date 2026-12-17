@@ -171,3 +171,39 @@ export const evalsSlot: FlowSlot = {
     },
   ],
 };
+
+export const contextSlot: FlowSlot = {
+  id: "context",
+  label: "Context size",
+  tier: "context",
+  question: "How much of the manual goes into each prompt?",
+  options: [
+    {
+      id: "whole",
+      name: "Whole sections",
+      icon: "📚",
+      cost: 0,
+      blurb: "Paste every matching section, about 30,000 tokens a question",
+      why: "Providers cap tokens a minute, not just requests. Huge prompts hit that cap at a quarter of the request rate.",
+      mod: { unitCapacity: 250 },
+    },
+    {
+      id: "top5",
+      name: "Top 5 chunks",
+      icon: "🧩",
+      cost: 0,
+      blurb: "Send the 5 best-matching passages, about 3,000 tokens",
+      correct: true,
+      why: "Enough context for questions that span two sections, and small enough to stay inside the token limit.",
+    },
+    {
+      id: "top1",
+      name: "Top chunk only",
+      icon: "1️⃣",
+      cost: 0,
+      blurb: "Send just the single best passage, about 600 tokens",
+      why: "Cheap and fast, but a question about two features only gets the passage for one of them.",
+      mod: { flaw: "Questions about two features got half an answer, because only one passage made it into the prompt." },
+    },
+  ],
+};

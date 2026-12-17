@@ -1,5 +1,5 @@
 import type { FlowLevel } from "@/game/level";
-import { alertSlot, releaseSlot, scaleSlot, testsSlot } from "./devops-slots";
+import { alertSlot, migrationSlot, releaseSlot, scaleSlot, testsSlot } from "./devops-slots";
 
 // World 2: DevOps. Ship changes and survive load without spending the error budget.
 
@@ -22,7 +22,8 @@ export const world2: FlowLevel[] = [
       "Rolling back by hand takes 4 seconds",
     ],
     spec: { kit: "devops", rate: 3000, sloPct: 99.5, rollout: "rolling" },
-    budget: 200,
+    budget: 130,
+    par: 100,
     start: { lb: 1, server: 4 },
     palette: ["staging", "server"],
     slots: [testsSlot],
@@ -73,7 +74,7 @@ export const world2: FlowLevel[] = [
     title: "Canary deploys",
     prompt: "Design the release process for a checkout service that can't go down.",
     brief: "Ship two versions under live traffic. One of them is broken in a way only real users trigger.",
-    teaches: "Rolling, canary and blue-green releases",
+    teaches: "Rolling, canary and blue-green releases, safe schema changes",
     facts: [
       "3,500 requests a second on 4 servers",
       "Error alerts page someone within a second",
@@ -81,10 +82,11 @@ export const world2: FlowLevel[] = [
       "Goal: 99.5% of requests succeed",
     ],
     spec: { kit: "devops", rate: 3500, sloPct: 99.5 },
-    budget: 300,
+    budget: 80,
+    par: 60,
     start: { lb: 1, server: 4, alerts: 1 },
-    palette: ["server"],
-    slots: [releaseSlot],
+    palette: ["server", "staging", "rollback"],
+    slots: [releaseSlot, migrationSlot],
     waves: [
       {
         title: "A routine deploy",
@@ -96,6 +98,12 @@ export const world2: FlowLevel[] = [
         title: "Broken only in production",
         brief: "The next version fails 40% of real users' requests. Tests and staging both passed it.",
         events: [{ at: 8, kind: "change", tags: ["prod"], errorRate: 0.4, label: "This version breaks checkout for 40% of real users!" }],
+      },
+      {
+        title: "The column rename",
+        brief: "At 8 seconds a deploy renames a database column. Old and new servers run side by side while it rolls out.",
+        opens: ["migration"],
+        events: [{ at: 8, kind: "change", tags: ["schema"], errorRate: 0, label: "A deploy that renames orders.total is rolling out." }],
       },
     ],
     quiz: [
@@ -140,7 +148,8 @@ export const world2: FlowLevel[] = [
       "Goal: 99% of requests succeed",
     ],
     spec: { kit: "devops", rate: 2000, sloPct: 99, schedule: { from: 8, to: 24 } },
-    budget: 300,
+    budget: 180,
+    par: 140,
     start: { lb: 1, server: 3 },
     palette: ["server", "warm"],
     slots: [scaleSlot],
@@ -200,7 +209,8 @@ export const world2: FlowLevel[] = [
       "Goal: 99% of payments succeed",
     ],
     spec: { kit: "devops", rate: 3000, sloPct: 99, rollout: "rolling" },
-    budget: 250,
+    budget: 140,
+    par: 110,
     start: { lb: 1, server: 4 },
     palette: ["health", "rollback", "server"],
     slots: [alertSlot],
@@ -262,6 +272,7 @@ export const world2: FlowLevel[] = [
     ],
     spec: { kit: "devops", rate: 3000, sloPct: 99.5 },
     budget: 310,
+    par: 280,
     start: { lb: 1, server: 4 },
     palette: ["server", "warm", "health", "alerts", "rollback", "staging"],
     slots: [releaseSlot, scaleSlot, testsSlot],

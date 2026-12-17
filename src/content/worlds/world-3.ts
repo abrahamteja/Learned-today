@@ -21,7 +21,8 @@ export const world3: FlowLevel[] = [
       "The warehouse does 2,000 units of work a second",
     ],
     spec: { kit: "data", rate: 3000, sloPct: 99.9, maxLagS: 60 },
-    budget: 750,
+    budget: 700,
+    par: 560,
     start: { collector: 1, warehouse: 1 },
     palette: ["worker"],
     slots: [
@@ -109,7 +110,7 @@ export const world3: FlowLevel[] = [
     title: "Kafka",
     prompt: "Design clickstream collection for an app with 5 million daily users.",
     brief: "Bursts and crashes will both hit. Don't lose a click, and don't count one twice.",
-    teaches: "Logs, partitions, offsets, idempotent writes",
+    teaches: "Logs, partitions, partition keys, offsets, idempotent writes",
     facts: [
       "4,000 clicks a second",
       "A push notification can double that for a few seconds",
@@ -118,10 +119,46 @@ export const world3: FlowLevel[] = [
       "4 workers today",
     ],
     spec: { kit: "data", rate: 4000, sloPct: 99.9, maxLagS: 20 },
-    budget: 300,
+    budget: 200,
+    par: 160,
     start: { collector: 1, worker: 4, warehouse: 1 },
-    palette: ["kafka", "partition", "worker"],
+    palette: ["kafka", "partition", "worker", "batch"],
     slots: [
+      {
+        id: "key",
+        label: "Partition key",
+        tier: "ingest",
+        question: "Which field decides a click's partition?",
+        options: [
+          {
+            id: "app",
+            name: "App ID",
+            icon: "📱",
+            cost: 0,
+            blurb: "Key each click by the app or partner that sent it",
+            why: "One partner sends 45% of clicks, so one partition gets 45% of the work, and only one worker can read it.",
+          },
+          {
+            id: "random",
+            name: "No key",
+            icon: "🎲",
+            cost: 0,
+            blurb: "Spread clicks round robin, with no key at all",
+            why: "Load is even, but one user's clicks land on different partitions and get processed out of order.",
+            mod: { evenKeys: true, flaw: "One user's clicks landed on different partitions and arrived out of order, so sessions were split." },
+          },
+          {
+            id: "user",
+            name: "User ID",
+            icon: "👤",
+            cost: 0,
+            blurb: "Key each click by the user who made it",
+            correct: true,
+            why: "Millions of users spread evenly over the partitions, and each user's clicks stay in order on one of them.",
+            mod: { evenKeys: true },
+          },
+        ],
+      },
       {
         id: "offsets",
         label: "Offsets",
@@ -170,6 +207,12 @@ export const world3: FlowLevel[] = [
         opens: ["offsets"],
         events: [{ at: 10, kind: "kill", part: "worker", label: "A worker crashed mid-batch!" }],
       },
+      {
+        title: "The big partner",
+        brief: "At 6 seconds a partner's widget goes live, and 45% of all clicks carry its app ID. Pick the partition key.",
+        opens: ["key"],
+        events: [{ at: 6, kind: "skew", share: 0.45, label: "A partner's widget went live: 45% of clicks now come from one app." }],
+      },
     ],
     quiz: [
       {
@@ -213,7 +256,8 @@ export const world3: FlowLevel[] = [
       "A second warehouse is beyond the budget",
     ],
     spec: { kit: "data", rate: 2000, sloPct: 99.9, maxLagS: 60, queries: 100 },
-    budget: 250,
+    budget: 130,
+    par: 100,
     start: { collector: 1, worker: 2, warehouse: 1 },
     palette: ["lake", "warehouse"],
     slots: [
@@ -309,7 +353,8 @@ export const world3: FlowLevel[] = [
       "No silent data loss",
     ],
     spec: { kit: "data", rate: 3000, sloPct: 99.9, maxLagS: 60 },
-    budget: 200,
+    budget: 90,
+    par: 70,
     start: { collector: 1, kafka: 1, partition: 3, worker: 3, warehouse: 1 },
     palette: ["registry", "worker"],
     slots: [
@@ -406,7 +451,8 @@ export const world3: FlowLevel[] = [
       "No lost events",
     ],
     spec: { kit: "data", rate: 3000, sloPct: 99.9, maxLagS: 15 },
-    budget: 400,
+    budget: 420,
+    par: 330,
     start: { collector: 1, kafka: 1, partition: 3, worker: 4, warehouse: 1 },
     palette: ["batch", "airflow", "worker", "partition"],
     slots: [

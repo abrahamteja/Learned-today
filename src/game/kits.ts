@@ -84,7 +84,7 @@ export const mlKit = kit(
     { id: "pipeline", name: "Training pipeline", tier: "train", cost: 80, icon: "🏭", blurb: "Retrains and tests a model in 3 seconds, instead of 10 by hand", effect: { pipeline: true } },
     { id: "rollback", name: "Auto-rollback", tier: "release", cost: 50, icon: "⏪", blurb: "Switches back to the last good model the moment the monitor fires", effect: { autoRollback: true } },
     { id: "monitor", name: "Quality monitor", tier: "watch", cost: 60, icon: "📈", blurb: "Watches predictions for drift and wrong answers, and alerts within a second", effect: { monitor: true } },
-    { id: "gateway", name: "API gateway", tier: "entry", cost: 50, icon: "🔀", blurb: "Takes prediction requests and spreads them over the replicas", effect: { capacity: 50000 } },
+    { id: "gateway", name: "API gateway", tier: "entry", cost: 50, icon: "🔀", blurb: "Takes prediction requests and spreads them over healthy replicas", effect: { capacity: 50000, healthChecks: true } },
     { id: "replica", name: "Model replica", tier: "fleet", cost: 100, icon: "🧠", blurb: "A server running a copy of the model", effect: { capacity: 1000 } },
   ],
 );

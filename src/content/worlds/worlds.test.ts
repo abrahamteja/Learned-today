@@ -1,75 +1,48 @@
 import { describe, expect, it } from "vitest";
-import { boardCost, kitFor, runWave, trayFor } from "@/game/play";
+import { boardCost, budgetFor, kitFor, runWave, trayFor } from "@/game/play";
 import type { Board } from "@/game/types";
 import { getLevel, isUnlocked, levels, nextLevel, worlds } from "./index";
 
-// One intended solution per level: it must hold every wave and fit the budget. Kept here, not in the game.
-const solutions: Record<string, Board> = {
-  "1-1": { bought: { server: 4, cache: 1, replica: 1 }, choices: { design: "id-blocks" } },
-  "1-2": { bought: { limiter: 1, server: 2 }, choices: { design: "redis-buckets" } },
-  "1-3": { bought: { server: 3, cache: 1, replica: 1 }, choices: { design: "hybrid" } },
-  "1-4": { bought: { cdn: 1, server: 2, replica: 1 }, choices: { design: "primary-after-write" } },
-  "1-5": { bought: { cdn: 1, server: 6, cache: 1, replica: 1, queue: 1 }, choices: { design: "atomic-queue" } },
-  "2-1": { bought: { staging: 1 }, choices: { tests: "gate" } },
-  "2-2": { bought: {}, choices: { release: "canary" } },
-  "2-3": { bought: { warm: 1 }, choices: { scale: "requests" } },
-  "2-4": { bought: { health: 1, rollback: 1 }, choices: { alerts: "errors" } },
-  "2-5": { bought: { warm: 1, health: 1, alerts: 1 }, choices: { release: "canary", scale: "requests", tests: "gate" } },
-  "3-1": { bought: { worker: 5 }, choices: { process: "micro" } },
-  "3-2": { bought: { kafka: 1, partition: 3 }, choices: { offsets: "upsert" } },
-  "3-3": { bought: { lake: 1 }, choices: { layout: "columnar" } },
-  "3-4": { bought: { registry: 1 }, choices: { badrows: "dlq" } },
-  "3-5": { bought: { batch: 1, airflow: 1, worker: 1, partition: 1 }, choices: { backfill: "separate" } },
-  "4-1": { bought: { replica: 1 }, choices: { features: "store" } },
-  "4-2": { bought: { monitor: 1, rollback: 1 }, choices: { versions: "registry" } },
-  "4-3": { bought: { replica: 4 }, choices: { serving: "batching" } },
-  "4-4": { bought: { monitor: 1, pipeline: 1 }, choices: { retrain: "alert" } },
-  "4-5": { bought: { replica: 3, monitor: 1, pipeline: 1 }, choices: { release: "shadow", serving: "batching", retrain: "alert" } },
-  "5-1": { bought: { llm: 1 }, choices: { retrieval: "hybrid" } },
-  "5-2": { bought: { llm: 2 }, choices: { failover: "failover" } },
-  "5-3": { bought: { llm: 1 }, choices: { cache: "semantic" } },
-  "5-4": { bought: { evals: 1, rollback: 1 }, choices: { evals: "golden" } },
-  "5-5": { bought: { llm: 1, evals: 1, rollback: 1 }, choices: { retrieval: "hybrid", cache: "semantic", failover: "failover", evals: "golden" } },
-  "6-1": { bought: { server: 1 }, choices: { secrets: "manager" } },
-  "6-2": { bought: { waf: 1 }, choices: { queries: "params" } },
-  "6-3": { bought: { server: 1 }, choices: { keys: "hsm" } },
-  "6-4": { bought: { fido: 1 }, choices: { network: "zero" } },
-  "6-5": { bought: { waf: 1, server: 1, fido: 1 }, choices: { secrets: "manager", queries: "params", network: "zero" } },
+// The leanest build for every level: parts bought on top of the start, with the right answer in
+// every socket. It must hold every wave, cost exactly the level's par, and need every part it buys.
+const leanest: Record<string, Record<string, number>> = {
+  "1-1": { server: 3, cache: 1, replica: 1 },
+  "1-2": { limiter: 1, server: 2 },
+  "1-3": { server: 5, pooler: 1, cache: 1 },
+  "1-4": { cdn: 1, proxy: 1, server: 1, replica: 1 },
+  "1-5": { dns: 1, cdn: 1, lb: 1, server: 4, cache: 1, replica: 1, queue: 1 },
+  "2-1": { staging: 1 },
+  "2-2": {},
+  "2-3": { warm: 1 },
+  "2-4": { health: 1, rollback: 1 },
+  "2-5": { warm: 1, health: 1, alerts: 1 },
+  "3-1": { worker: 5 },
+  "3-2": { kafka: 1, partition: 3 },
+  "3-3": { lake: 1 },
+  "3-4": { registry: 1 },
+  "3-5": { batch: 1, airflow: 1, worker: 1, partition: 1 },
+  "4-1": { replica: 1 },
+  "4-2": { monitor: 1, rollback: 1 },
+  "4-3": { replica: 5 },
+  "4-4": { monitor: 1, pipeline: 1 },
+  "4-5": { replica: 3, monitor: 1, pipeline: 1 },
+  "5-1": { llm: 1 },
+  "5-2": { llm: 2 },
+  "5-3": { llm: 1 },
+  "5-4": { evals: 1, rollback: 1 },
+  "5-5": { llm: 1, evals: 1, rollback: 1 },
+  "6-1": { server: 1 },
+  "6-2": { waf: 1 },
+  "6-3": { server: 1 },
+  "6-4": { fido: 1 },
+  "6-5": { waf: 1, server: 1, fido: 1 },
 };
 
-// What each level is about: taking one of these off the solution must break a wave.
-const essential: Record<string, string[]> = {
-  "1-1": ["server", "cache", "replica"],
-  "1-2": ["limiter", "server"],
-  "1-3": ["server", "cache"],
-  "1-4": ["cdn", "replica"],
-  "1-5": ["cdn", "cache", "replica", "queue"],
-  "2-1": ["staging"],
-  "2-2": [],
-  "2-3": ["warm"],
-  "2-4": ["health", "rollback"],
-  "2-5": ["warm", "health", "alerts"],
-  "3-1": ["worker"],
-  "3-2": ["kafka", "partition"],
-  "3-3": ["lake"],
-  "3-4": ["registry"],
-  "3-5": ["batch", "airflow", "worker", "partition"],
-  "4-1": ["replica"],
-  "4-2": ["monitor", "rollback"],
-  "4-3": ["replica"],
-  "4-4": ["monitor", "pipeline"],
-  "4-5": ["replica", "monitor", "pipeline"],
-  "5-1": ["llm"],
-  "5-2": ["llm"],
-  "5-3": ["llm"],
-  "5-4": ["evals", "rollback"],
-  "5-5": ["llm", "evals", "rollback"],
-  "6-1": ["server"],
-  "6-2": ["waf"],
-  "6-3": ["server"],
-  "6-4": ["fido"],
-  "6-5": ["waf", "server", "fido"],
-};
+const rightChoices = (id: string) =>
+  Object.fromEntries(getLevel(id)!.slots.map((slot) => [slot.id, slot.options.find((option) => option.correct)!.id]));
+const solutions: Record<string, Board> = Object.fromEntries(
+  Object.entries(leanest).map(([id, bought]) => [id, { bought, choices: rightChoices(id) }]),
+);
 
 const holdsAll = (id: string, board: Board) => {
   const level = getLevel(id)!;
@@ -107,6 +80,14 @@ describe("worlds", () => {
         expect(opened.sort()).toEqual(level.slots.map((s) => s.id).sort());
       });
 
+      it("costs exactly par at its leanest, with room for mistakes but not for guessing", () => {
+        expect(boardCost(level, solution, level.waves.length - 1)).toBe(level.par);
+        expect(level.budget).toBeGreaterThan(level.par);
+        expect(level.budget).toBeLessThanOrEqual(Math.ceil((level.par * 1.25) / 10) * 10);
+        expect(budgetFor(level, true)).toBeGreaterThanOrEqual(level.par);
+        expect(budgetFor(level, true)).toBeLessThanOrEqual(level.budget);
+      });
+
       it("can be beaten on budget", () => {
         expect(boardCost(level, solution, level.waves.length - 1)).toBeLessThanOrEqual(level.budget);
         level.waves.forEach((_, wave) => {
@@ -115,8 +96,8 @@ describe("worlds", () => {
         });
       });
 
-      it("needs what it teaches", () => {
-        for (const part of essential[level.id]) {
+      it("needs every part of its leanest build", () => {
+        for (const part of Object.keys(solution.bought)) {
           const without = { ...solution, bought: { ...solution.bought, [part]: (solution.bought[part] ?? 0) - 1 } };
           expect(holdsAll(level.id, without), `without one ${part}`).toBe(false);
         }

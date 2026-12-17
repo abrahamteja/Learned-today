@@ -1,5 +1,5 @@
 import type { FlowLevel } from "@/game/level";
-import { networkSlot, queriesSlot, secretsSlot } from "./sec-slots";
+import { networkSlot, queriesSlot, secretsSlot, tlsSlot, zonesSlot } from "./sec-slots";
 
 // World 6: Security. Keep the site up and the attackers out. An attack that nothing on the board
 // stops is a breach, and a breach ends the run, however healthy the servers look.
@@ -22,7 +22,8 @@ export const world6: FlowLevel[] = [
       "Logs are kept for years",
     ],
     spec: { kit: "sec", rate: 3000, sloPct: 99 },
-    budget: 250,
+    budget: 180,
+    par: 140,
     start: { lb: 1, server: 2 },
     palette: ["server"],
     slots: [secretsSlot],
@@ -86,21 +87,23 @@ export const world6: FlowLevel[] = [
     ...base,
     id: "6-2",
     number: 2,
-    title: "Web firewall",
+    title: "Edge security",
     prompt: "A ticket site opens sales for a big concert. Keep it up and keep its database safe.",
-    brief: "Bots flood the front door, and attackers probe the search box.",
-    teaches: "WAFs, bot floods, SQL injection",
+    brief: "Bots flood the front door, attackers probe the search box, and someone scans your network.",
+    teaches: "WAFs, SQL injection, DMZ and private subnets, TLS and mTLS",
     facts: [
       "2,000 real requests a second",
       "A botnet can add 8,000 more",
       "A server handles 1,000 a second",
       "The search box puts user input into a SQL query",
+      "Card numbers travel between the LB and the servers",
     ],
     spec: { kit: "sec", rate: 2000, sloPct: 99 },
-    budget: 200,
+    budget: 190,
+    par: 150,
     start: { lb: 1, server: 2 },
-    palette: ["waf", "server"],
-    slots: [queriesSlot],
+    palette: ["waf", "server", "fido"],
+    slots: [queriesSlot, zonesSlot, tlsSlot],
     waves: [
       {
         title: "The bot flood",
@@ -127,6 +130,27 @@ export const world6: FlowLevel[] = [
             tags: ["sqli-new"],
             breach: "The disguised injection got past the firewall, and the query dumped the customer table.",
             label: "A disguised SQL injection is coming in.",
+          },
+        ],
+      },
+      {
+        title: "Scanned and sniffed",
+        brief: "At 6 seconds someone scans every public address. At 12, a container inside is hacked and listens to traffic.",
+        opens: ["zones", "tls"],
+        events: [
+          {
+            at: 6,
+            kind: "attack",
+            tags: ["scan"],
+            breach: "A scanner found the database's open port and logged in with a leaked password.",
+            label: "Someone is scanning every public address you own.",
+          },
+          {
+            at: 12,
+            kind: "attack",
+            tags: ["sniff"],
+            breach: "A hacked container on the internal network read card numbers from plain HTTP.",
+            label: "A container inside the network was hacked and is listening.",
           },
         ],
       },
@@ -173,7 +197,8 @@ export const world6: FlowLevel[] = [
       "The card networks audit how PIN keys are stored",
     ],
     spec: { kit: "sec", rate: 3500, sloPct: 99 },
-    budget: 350,
+    budget: 320,
+    par: 250,
     start: { lb: 1, server: 3 },
     palette: ["server"],
     slots: [
@@ -290,7 +315,8 @@ export const world6: FlowLevel[] = [
       "Today: passwords, and a VPN that reaches everything",
     ],
     spec: { kit: "sec", rate: 2000, sloPct: 99 },
-    budget: 200,
+    budget: 130,
+    par: 100,
     start: { lb: 1, server: 2 },
     palette: ["fido", "server"],
     slots: [networkSlot],
@@ -374,7 +400,8 @@ export const world6: FlowLevel[] = [
       "Goal: 99% of requests served and no breaches",
     ],
     spec: { kit: "sec", rate: 2000, sloPct: 99 },
-    budget: 450,
+    budget: 430,
+    par: 340,
     start: { lb: 1, server: 2 },
     palette: ["waf", "server", "fido"],
     slots: [secretsSlot, queriesSlot, networkSlot],

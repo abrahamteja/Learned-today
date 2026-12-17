@@ -52,30 +52,34 @@ describe("GamePlayer", () => {
     render(<GamePlayer level={level} />);
     expect(screen.getByRole("heading", { level: 1, name: "Link shortener" })).toBeTruthy();
     expect(screen.getByText(`“${level.prompt}”`)).toBeTruthy();
-    expect(screen.getByText("p95 under 120 ms")).toBeTruthy();
-    expect(screen.getByText(/Survive 2 waves/)).toBeTruthy();
+    expect(screen.getByText("p95 under 130 ms")).toBeTruthy();
+    expect(screen.getByText(/Survive 3 waves/)).toBeTruthy();
+    expect(screen.getByText(/Par is \$550/)).toBeTruthy();
     expect(screen.getByText("🏁 Quiz")).toBeTruthy();
   });
 
-  it("plays 1-1 on the board: two waves, a socket, then the quiz", () => {
+  it("plays 1-1 on the board: three waves, two sockets, then the quiz", () => {
     const level = getLevel("1-1")!;
     render(<GamePlayer level={level} />);
     click("Start wave 1 ▶");
     expect(screen.getByText("Wave 1").closest("li")?.getAttribute("aria-current")).toBe("step");
-    expect(screen.getByTestId("coins").textContent).toBe("$850");
+    expect(screen.getByTestId("coins").textContent).toBe("$690");
 
     // Tapping parts places them on the board and spends coins.
-    // The level starts with a load balancer and two servers, so there's room to spare.
-    for (let i = 0; i < 4; i++) click("Add Server");
+    // The level starts with a load balancer and two servers; the leanest build adds exactly these.
+    for (let i = 0; i < 3; i++) click("Add Server");
     click("Add Cache");
     click("Add Read replica");
-    expect(screen.getByTestId("coins").textContent).toBe("$220");
-    expect(screen.queryByRole("button", { name: "Add Load balancer" })).toBeNull();
+    expect(screen.getByTestId("coins").textContent).toBe("$160");
+    expect(screen.queryByRole("button", { name: "Add L4 load balancer" })).toBeNull();
     expect(screen.getByTestId("tier-app").textContent).toContain("Server");
 
     click("Run wave 1 ▶");
     playOut();
     expect(screen.getByText("✅ Wave 1 held!")).toBeTruthy();
+    // Every tier shows its numbers, so you can see how close each one is to full.
+    expect(screen.getByTestId("meter-app").textContent).toBe("4,600 / 5,000 req/s · 250 / 300 conns");
+    expect(screen.getByTestId("meter-data").textContent).toMatch(/^[\d,]+ \/ 2,000 queries\/s · [\d,]+ reads, 46 writes$/);
     click("Next: wave 2 ▶");
 
     // The twist opens a socket that has to be filled before the wave runs.
@@ -88,6 +92,14 @@ describe("GamePlayer", () => {
     playOut();
     expect(screen.getByText("✅ Wave 2 held!")).toBeTruthy();
     expect(screen.getByText(/Right call/)).toBeTruthy();
+    click("Next: wave 3 ▶");
+
+    // The finale: the cache restarts empty, and only coalescing misses keeps the database up.
+    click("Cache misses socket");
+    click("Choose Single flight");
+    click("Run wave 3 ▶");
+    playOut();
+    expect(screen.getByText("✅ Wave 3 held!")).toBeTruthy();
     click("On to the quiz 🏁");
 
     answerQuiz("1-1", [true, true, true]);
@@ -127,18 +139,45 @@ describe("GamePlayer", () => {
     click("Start wave 1 ▶");
     click("Release socket");
     click("Choose Canary");
-    for (const wave of [1, 2]) {
+    for (const wave of [1, 2, 3]) {
+      if (wave === 3) {
+        click("Schema change socket");
+        click("Choose Expand, then contract");
+      }
       click(`Run wave ${wave} ▶`);
       playOut();
-      click(wave === 1 ? "Next: wave 2 ▶" : "On to the quiz 🏁");
+      click(wave < 3 ? `Next: wave ${wave + 1} ▶` : "On to the quiz 🏁");
     }
     answerQuiz("2-2", [true, false, false]);
     expect(screen.getByText(/You got 1 of 3/)).toBeTruthy();
     click("Try the quiz again");
     answerQuiz("2-2", [true, true, true]);
     click("Clear the level 🏁");
-    // 60 for waves held first time, plus 1 of 3 on the first quiz try.
-    expect(screen.getByTestId("total").textContent).toBe("73 / 100");
+    // 50 for waves held first time, 20 for a build at par, plus 1 of 3 on the first quiz try.
+    expect(screen.getByTestId("total").textContent).toBe("80 / 100");
+    expect(screen.getByText("$60, as lean as it gets")).toBeTruthy();
+  });
+
+  it("plays Senior mode on a tighter budget, with no hints when it breaks", () => {
+    unlockAll();
+    const level = getLevel("2-2")!;
+    render(<GamePlayer level={level} />);
+    fireEvent.click(screen.getByRole("switch", { name: /Senior mode/ }));
+    expect(screen.getByText("$70 to spend")).toBeTruthy();
+    click("Start wave 1 ▶");
+    expect(screen.getByTestId("coins").textContent).toBe("$70");
+    click("Release socket");
+    click("Choose All at once");
+    click("Run wave 1 ▶");
+    playOut();
+    expect(screen.getByText("💥 Down at 0:08")).toBeTruthy();
+    expect(screen.queryByText(/left 0 capacity/)).toBeNull();
+    expect(screen.getByText(/Senior mode: no hints/)).toBeTruthy();
+    click("Fix it and retry");
+    // The board keeps the numbers from the second it went down.
+    expect(screen.getByTestId("meter-fleet").textContent).toMatch(/^Last run: /);
+    click("Release socket");
+    expect(screen.getByRole("button", { name: "Choose All at once" }).textContent).not.toContain("Broke:");
   });
 
   it("keeps a level locked until the one before it is cleared", () => {

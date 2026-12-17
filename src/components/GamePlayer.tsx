@@ -7,6 +7,7 @@ import type { GameLevel } from "@/game/level";
 import {
   QUIZ_PASS,
   boardCost,
+  budgetFor,
   chosenOption,
   emptySockets,
   goalsOf,
@@ -19,6 +20,7 @@ import {
 } from "@/game/play";
 import { RUN_SECONDS, type Board, type Frame, type Run, type Slot, type TierState } from "@/game/types";
 import { saveResult, useProgress } from "@/lib/progress";
+import { setSeniorMode, useSeniorMode } from "@/lib/senior";
 
 type Phase = "intro" | "wave" | "quiz" | "done";
 type RunPhase = "build" | "running" | "failed" | "held";
@@ -115,6 +117,9 @@ interface BoardViewProps {
   wave: number;
   editable: boolean;
   frame?: Frame;
+  /** Numbers to show on each tier: this second's while running, or the last run's while you rebuild. */
+  meters?: Record<string, string>;
+  staleMeters?: boolean;
   running: boolean;
   picking: string | null;
   onRemove: (part: string) => void;
@@ -122,7 +127,7 @@ interface BoardViewProps {
 }
 
 /** The system as tiers you can see: control tiers on top, then users and the request path, with traffic flowing down. */
-function BoardView({ level, board, wave, editable, frame, running, picking, onRemove, onPick }: BoardViewProps) {
+function BoardView({ level, board, wave, editable, frame, meters, staleMeters, running, picking, onRemove, onPick }: BoardViewProps) {
   const kit = kitFor(level);
   const open = openSlots(level, wave);
   const offered = new Set([...trayFor(level, wave), ...Object.keys(level.start)]);
@@ -196,6 +201,12 @@ function BoardView({ level, board, wave, editable, frame, running, picking, onRe
           })}
           {!placed && sockets.length === 0 && <span className="text-sm text-gray-500">Empty</span>}
         </div>
+        {meters?.[tierId] && (
+          <p data-testid={`meter-${tierId}`} className={`mt-2 font-mono text-[11px] ${staleMeters ? "text-gray-400" : "text-gray-100"}`}>
+            {staleMeters ? "Last run: " : ""}
+            {meters[tierId]}
+          </p>
+        )}
       </div>
     );
   }
@@ -301,6 +312,7 @@ export interface NextLevel {
 
 export function GamePlayer({ level, next }: { level: GameLevel; next?: NextLevel }) {
   const progress = useProgress();
+  const senior = useSeniorMode();
   const [phase, setPhase] = useState<Phase>("intro");
   const [wave, setWave] = useState(0);
   const [board, setBoard] = useState<Board>(emptyBoard);
@@ -327,6 +339,8 @@ export function GamePlayer({ level, next }: { level: GameLevel; next?: NextLevel
     }
   });
   const frame = run && runPhase !== "build" ? run.frames[Math.min(playback.second, RUN_SECONDS - 1)] : undefined;
+  // While you rebuild after a failure, the board keeps the numbers from the second it went down.
+  const lastFrame = run && runPhase === "build" ? run.frames[Math.min(run.failedAt ?? RUN_SECONDS - 1, RUN_SECONDS - 1)] : undefined;
 
   useEffect(() => {
     if (runPhase === "failed" || runPhase === "held") panelRef.current?.scrollIntoView?.({ behavior: "smooth", block: "start" });
@@ -353,7 +367,8 @@ export function GamePlayer({ level, next }: { level: GameLevel; next?: NextLevel
 
   const kit = kitFor(level);
   const spent = boardCost(level, board, wave);
-  const left = level.budget - spent;
+  const budget = budgetFor(level, senior);
+  const left = budget - spent;
   const missing = emptySockets(level, board, wave);
   const current = level.waves[wave];
   const editable = phase === "wave" && runPhase === "build";
@@ -418,9 +433,15 @@ export function GamePlayer({ level, next }: { level: GameLevel; next?: NextLevel
       scrollTop();
       return;
     }
-    const final = scoreLevel({ waveTries: tries, quizRight: right, quizTotal: level.quiz.length });
+    const final = scoreLevel({
+      waveTries: tries,
+      quizRight: right,
+      quizTotal: level.quiz.length,
+      spent: boardCost(level, board, level.waves.length - 1),
+      par: level.par,
+    });
     setScore(final);
-    saveResult(level.id, final);
+    saveResult(level.id, final, undefined, senior);
     setPhase("done");
     scrollTop();
   }
@@ -469,7 +490,7 @@ export function GamePlayer({ level, next }: { level: GameLevel; next?: NextLevel
             ))}
           </ul>
           <ul className="flex flex-wrap gap-2" aria-label="Goals">
-            {goalsOf(level).map((goal) => (
+            {goalsOf(level, senior).map((goal) => (
               <li key={goal} className="rounded-full bg-emerald-400/10 px-3 py-1 font-mono text-xs text-emerald-200">
                 {goal}
               </li>
@@ -477,7 +498,21 @@ export function GamePlayer({ level, next }: { level: GameLevel; next?: NextLevel
           </ul>
           <p className="text-sm text-gray-400">
             Survive {level.waves.length} waves by building on the board, then answer {Math.ceil(level.quiz.length * QUIZ_PASS)} of {level.quiz.length} questions to clear the level.
+            Par is ${level.par}, the leanest build that holds every wave. Three stars need a build close to par.
           </p>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={senior}
+            onClick={() => setSeniorMode(!senior)}
+            className={`flex items-center justify-between rounded-xl border p-3 text-left text-sm ${senior ? "border-sky-300 bg-sky-300/10" : "border-white/15 bg-white/5"}`}
+          >
+            <span>
+              <span className="font-medium">🎓 Senior mode</span>
+              <span className="block text-xs text-gray-400">Budget is par plus 10%, and failures show only the numbers, not the reasons.</span>
+            </span>
+            <span className="font-mono text-xs">{senior ? "On" : "Off"}</span>
+          </button>
           <button type="button" className={primary} onClick={() => setPhase("wave")}>
             Start wave 1 ▶
           </button>
@@ -489,6 +524,7 @@ export function GamePlayer({ level, next }: { level: GameLevel; next?: NextLevel
           <section aria-label="This wave" className="rounded-xl border border-amber-300/40 bg-amber-300/5 p-3">
             <p className="font-mono text-xs uppercase tracking-widest text-amber-300">
               Wave {wave + 1} of {level.waves.length}
+              {senior ? " · 🎓 Senior" : ""}
             </p>
             <p className="text-lg font-semibold">{current.title}</p>
             <p className="text-sm text-gray-300">{current.brief}</p>
@@ -535,7 +571,7 @@ export function GamePlayer({ level, next }: { level: GameLevel; next?: NextLevel
               {frame.event}
             </p>
           )}
-          {frame?.cause && runPhase === "running" && <p className="text-center text-sm text-red-200">{frame.cause}</p>}
+          {frame?.cause && runPhase === "running" && !senior && <p className="text-center text-sm text-red-200">{frame.cause}</p>}
 
           <BoardView
             level={level}
@@ -543,6 +579,8 @@ export function GamePlayer({ level, next }: { level: GameLevel; next?: NextLevel
             wave={wave}
             editable={editable}
             frame={frame}
+            meters={frame?.meters ?? lastFrame?.meters}
+            staleMeters={!frame && Boolean(lastFrame)}
             running={runPhase === "running"}
             picking={picking}
             onRemove={remove}
@@ -554,7 +592,7 @@ export function GamePlayer({ level, next }: { level: GameLevel; next?: NextLevel
               slot={pickingSlot}
               board={board}
               left={left}
-              tried={tried[pickingSlot.id] ?? []}
+              tried={senior ? [] : (tried[pickingSlot.id] ?? [])}
               onChoose={(option) => choose(pickingSlot.id, option)}
               onClose={() => setPicking(null)}
             />
@@ -601,8 +639,12 @@ export function GamePlayer({ level, next }: { level: GameLevel; next?: NextLevel
             {runPhase === "failed" && (
               <section className="flex flex-col gap-3 rounded-xl border border-red-400/60 bg-red-400/10 p-4">
                 <p className="text-xl font-semibold text-red-200">💥 Down at {failedAt}</p>
-                <p className="text-gray-100">{run?.cause}</p>
-                {heldChoices.map(({ slot, option }) => (
+                {senior ? (
+                  <p className="text-gray-100">Senior mode: no hints. The numbers on each tier show where it broke.</p>
+                ) : (
+                  <p className="text-gray-100">{run?.cause}</p>
+                )}
+                {!senior && heldChoices.map(({ slot, option }) => (
                   <p key={slot!.id} className="text-sm text-gray-300">
                     Your {slot!.label.toLowerCase()}, {option!.name}: {option!.why}
                   </p>
@@ -693,7 +735,10 @@ export function GamePlayer({ level, next }: { level: GameLevel; next?: NextLevel
             <tbody>
               {score.lines.map((line) => (
                 <tr key={line.label} className="border-b border-white/5">
-                  <td className="py-1 text-gray-300">{line.label}</td>
+                  <td className="py-1 text-gray-300">
+                    {line.label}
+                    {line.note && <span className="block text-xs text-gray-400">{line.note}</span>}
+                  </td>
                   <td className={`py-1 text-right font-mono ${line.points === line.max ? "text-emerald-200" : "text-amber-200"}`}>
                     {line.points} / {line.max}
                   </td>

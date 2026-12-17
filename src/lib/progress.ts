@@ -60,6 +60,7 @@ export function saveResult(
   levelId: string,
   result: { total: number; stars: number; resolved: number },
   now: Date = new Date(),
+  senior = false,
 ) {
   write(
     recordRun(read(), {
@@ -68,6 +69,7 @@ export function saveResult(
       total: result.total,
       stars: result.stars,
       resolved: result.resolved > 0,
+      ...(senior ? { senior: true } : {}),
     }),
   );
 }
