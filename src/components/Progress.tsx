@@ -66,9 +66,11 @@ export function ProgressSummary({ ids }: { ids: string[] }) {
 export function WorldMap({ worlds }: { worlds: MapWorld[] }) {
   const progress = useProgress();
   const order = worlds.flatMap((world) => world.levels.map((level) => level.id));
+  // The first level of every world is always open; the rest open once the one before is cleared.
+  const firsts = new Set(worlds.map((world) => world.levels[0]?.id));
   const open = (id: string) => {
     const index = order.indexOf(id);
-    return index === 0 || (index > 0 && cleared(progress, order[index - 1]));
+    return firsts.has(id) || (index > 0 && cleared(progress, order[index - 1]));
   };
 
   return (

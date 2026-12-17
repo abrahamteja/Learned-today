@@ -73,9 +73,11 @@ export function nextLevel(id: string): GameLevel | undefined {
 }
 
 /** Like Mario: a level opens once the one before it is cleared. */
+/** The first level of every world is always open, so a player can start anywhere. The rest open in order. */
 export function isUnlocked(id: string, cleared: (id: string) => boolean): boolean {
   const index = levels.findIndex((level) => level.id === id);
-  if (index <= 0) return index === 0;
+  if (index < 0) return false;
+  if (levels[index].number === 1) return true;
   return cleared(levels[index - 1].id);
 }
 

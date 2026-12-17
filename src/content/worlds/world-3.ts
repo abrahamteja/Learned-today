@@ -21,7 +21,7 @@ export const world3: FlowLevel[] = [
       "The warehouse does 2,000 units of work a second",
     ],
     spec: { kit: "data", rate: 3000, sloPct: 99.9, maxLagS: 60 },
-    budget: 600,
+    budget: 750,
     start: { collector: 1, warehouse: 1 },
     palette: ["worker"],
     slots: [
@@ -309,7 +309,7 @@ export const world3: FlowLevel[] = [
       "No silent data loss",
     ],
     spec: { kit: "data", rate: 3000, sloPct: 99.9, maxLagS: 60 },
-    budget: 150,
+    budget: 200,
     start: { collector: 1, kafka: 1, partition: 3, worker: 3, warehouse: 1 },
     palette: ["registry", "worker"],
     slots: [
@@ -406,7 +406,7 @@ export const world3: FlowLevel[] = [
       "No lost events",
     ],
     spec: { kit: "data", rate: 3000, sloPct: 99.9, maxLagS: 15 },
-    budget: 350,
+    budget: 400,
     start: { collector: 1, kafka: 1, partition: 3, worker: 4, warehouse: 1 },
     palette: ["batch", "airflow", "worker", "partition"],
     slots: [

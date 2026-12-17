@@ -13,7 +13,7 @@ System design, played. You solve each level on a board: drop parts into place, p
 3. **Survive the waves:** each level has two or three waves of 30 simulated seconds, such as launch day, a traffic spike, a bad deploy or a server dying. Dots flow through the board, the health bar drops as things break, and if the build goes down you see when and why ("💥 Down at 0:12", with the cause and why your choice broke). Fix it and run the wave again.
 4. **Pass the quiz:** three questions on the level's ideas. You need two right to clear the level, and you can retake it.
 
-The score is out of 100: 60 for the waves (full marks for holding a wave on the first try, less on later tries) and 40 for the quiz (first attempt). 90 or more earns three stars, 70 or more two. A level unlocks once you clear the one before it.
+The score is out of 100: 60 for the waves (full marks for holding a wave on the first try, less on later tries) and 40 for the quiz (first attempt). 90 or more earns three stars, 70 or more two. The first level of every world is open from the start, so you can begin anywhere; the rest unlock once you clear the one before.
 
 ## Worlds
 

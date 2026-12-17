@@ -65,12 +65,12 @@ describe("GamePlayer", () => {
     expect(screen.getByTestId("coins").textContent).toBe("$850");
 
     // Tapping parts places them on the board and spends coins.
-    click("Add Load balancer");
-    for (let i = 0; i < 5; i++) click("Add Server");
+    // The level starts with a load balancer and two servers, so there's room to spare.
+    for (let i = 0; i < 4; i++) click("Add Server");
     click("Add Cache");
     click("Add Read replica");
-    expect(screen.getByTestId("coins").textContent).toBe("$70");
-    expect(screen.getByRole("button", { name: "Add Read replica" }).hasAttribute("disabled")).toBe(true);
+    expect(screen.getByTestId("coins").textContent).toBe("$220");
+    expect(screen.queryByRole("button", { name: "Add Load balancer" })).toBeNull();
     expect(screen.getByTestId("tier-app").textContent).toContain("Server");
 
     click("Run wave 1 ▶");
@@ -142,8 +142,13 @@ describe("GamePlayer", () => {
   });
 
   it("keeps a level locked until the one before it is cleared", () => {
-    render(<GamePlayer level={getLevel("2-1")!} />);
-    expect(screen.getByRole("heading", { name: "Level 2-1 is locked" })).toBeTruthy();
-    expect(screen.getByRole("link", { name: "Play 1-5: Sneaker drop" })).toBeTruthy();
+    render(<GamePlayer level={getLevel("2-2")!} />);
+    expect(screen.getByRole("heading", { name: "Level 2-2 is locked" })).toBeTruthy();
+    expect(screen.getByRole("link", { name: `Play 2-1: ${getLevel("2-1")!.title}` })).toBeTruthy();
+  });
+
+  it("opens the first level of a world without clearing the world before it", () => {
+    render(<GamePlayer level={getLevel("4-1")!} />);
+    expect(screen.queryByRole("heading", { name: "Level 4-1 is locked" })).toBeNull();
   });
 });
