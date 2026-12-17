@@ -5,7 +5,7 @@ import { getLevel, isUnlocked, levels, nextLevel, worlds } from "./index";
 
 // One intended solution per level: it must hold every wave and fit the budget. Kept here, not in the game.
 const solutions: Record<string, Board> = {
-  "1-1": { bought: { lb: 1, server: 5, cache: 1, replica: 1 }, choices: { design: "id-blocks" } },
+  "1-1": { bought: { server: 4, cache: 1, replica: 1 }, choices: { design: "id-blocks" } },
   "1-2": { bought: { limiter: 1, server: 2 }, choices: { design: "redis-buckets" } },
   "1-3": { bought: { server: 3, cache: 1, replica: 1 }, choices: { design: "hybrid" } },
   "1-4": { bought: { cdn: 1, server: 2, replica: 1 }, choices: { design: "primary-after-write" } },
@@ -39,7 +39,7 @@ const solutions: Record<string, Board> = {
 
 // What each level is about: taking one of these off the solution must break a wave.
 const essential: Record<string, string[]> = {
-  "1-1": ["lb", "server", "cache", "replica"],
+  "1-1": ["server", "cache", "replica"],
   "1-2": ["limiter", "server"],
   "1-3": ["server", "cache"],
   "1-4": ["cdn", "replica"],
@@ -162,12 +162,14 @@ describe("worlds", () => {
     expect(holdsAll("1-5", { ...board, bought: { ...board.bought, queue: 0 } })).toBe(false);
   });
 
-  it("opens levels one at a time, across worlds", () => {
+  it("opens the first level of every world, then the rest one at a time", () => {
     const cleared = new Set(["1-1"]);
-    expect(isUnlocked("1-1", () => false)).toBe(true);
+    for (const world of worlds) expect(isUnlocked(`${world.number}-1`, () => false), `${world.number}-1`).toBe(true);
     expect(isUnlocked("1-2", (id) => cleared.has(id))).toBe(true);
     expect(isUnlocked("1-3", (id) => cleared.has(id))).toBe(false);
-    expect(isUnlocked("2-1", (id) => id === "1-5")).toBe(true);
+    expect(isUnlocked("2-2", () => false)).toBe(false);
+    expect(isUnlocked("2-2", (id) => id === "2-1")).toBe(true);
+    expect(isUnlocked("9-1", () => true)).toBe(false);
     expect(nextLevel("1-5")?.id).toBe("2-1");
     expect(nextLevel("3-5")?.id).toBe("4-1");
     expect(nextLevel("4-5")?.id).toBe("5-1");
