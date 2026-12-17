@@ -14,7 +14,7 @@ const geistMono = Geist_Mono({
 
 export const metadata: Metadata = {
   title: "Learned Today",
-  description: "Fix broken systems on your phone and learn infrastructure, ML, AI and security, one incident at a time.",
+  description: "Build systems that survive real traffic. A system design game for interview practice, from novice to expert.",
   applicationName: "Learned Today",
   appleWebApp: {
     capable: true,

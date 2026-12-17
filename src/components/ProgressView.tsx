@@ -42,17 +42,17 @@ export function ProgressView({ levels }: { levels: ProgressLevel[] }) {
           note={days ? (days.playedToday ? "You learned something today" : days.current > 0 ? "Play today to keep it" : `Longest: ${days.longest}`) : undefined}
         />
         <Stat label="Stars" value={`${sum.stars} / ${sum.maxStars}`} />
-        <Stat label="Finished" value={`${sum.finished} / ${ids.length}`} note="incidents" />
+        <Stat label="Finished" value={`${sum.finished} / ${ids.length}`} note="levels" />
         <Stat label="Runs" value={String(data.runs.length)} note={days ? `Longest streak: ${days.longest}` : undefined} />
       </section>
 
       <section className="flex flex-col gap-2">
-        <h2 className="text-sm font-medium uppercase tracking-widest text-gray-400">Recent incidents</h2>
+        <h2 className="text-sm font-medium uppercase tracking-widest text-gray-400">Recent levels</h2>
         {recent.length === 0 ? (
           <p className="text-sm text-gray-400">
             Nothing yet.{" "}
             <Link href="/" className="text-emerald-400">
-              Take the pager
+              Play the first level
             </Link>{" "}
             to start.
           </p>

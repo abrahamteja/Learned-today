@@ -5,68 +5,45 @@ import { streak, totals } from "@/lib/progress-core";
 import { useProgress, useProgressData } from "@/lib/progress";
 import { useNow } from "@/lib/useNow";
 
-export interface PlayableLevel {
+export interface MapLevel {
   id: string;
   title: string;
   teaches: string;
-  tier: string;
-  zoneName: string;
+  boss?: boolean;
 }
 
-/** The first incident this browser hasn't finished yet. */
-export function NextUp({ levels }: { levels: PlayableLevel[] }) {
+export interface MapWorld {
+  number: number;
+  name: string;
+  tagline: string;
+  levels: MapLevel[];
+  coming: string[];
+}
+
+const cleared = (progress: ReturnType<typeof useProgress>, id: string) => (progress[id]?.stars ?? 0) > 0;
+
+/** The first level this browser hasn't cleared. */
+export function NextUp({ levels }: { levels: MapLevel[] }) {
   const progress = useProgress();
-  const played = levels.filter((level) => progress[level.id]).length;
-  const next = levels.find((level) => !progress[level.id]) ?? levels[0];
-  if (!next) {
-    return (
-      <section className="rounded-xl border border-white/10 p-4">
-        <p className="text-base">The pager is quiet for now.</p>
-      </section>
-    );
-  }
-  const allDone = played === levels.length;
+  const done = levels.filter((level) => cleared(progress, level.id)).length;
+  const next = levels.find((level) => !cleared(progress, level.id));
+  const target = next ?? levels[0];
+  if (!target) return null;
 
   return (
-    <Link href={`/play/${next.id}`} className="block rounded-xl border border-red-400/30 bg-red-400/5 p-4 active:bg-red-400/15">
-      <p className="font-mono text-xs uppercase tracking-widest text-red-300">
-        {allDone ? "Replay for a better score" : played === 0 ? "Your first incident" : "Next incident"}
+    <Link href={`/play/${target.id}`} className="block rounded-xl border border-emerald-400/50 bg-emerald-400/10 p-4 active:bg-emerald-400/20">
+      <p className="font-mono text-xs uppercase tracking-widest text-emerald-300">
+        {next ? (done === 0 ? "Start here" : "Continue") : "All clear. Go for three stars"}
       </p>
-      <p className="mt-1 text-lg font-medium">{next.title}</p>
-      <p className="mt-1 text-sm text-gray-300">
-        {next.zoneName} · {next.tier} · {next.teaches}
+      <p className="mt-1 text-lg font-medium">
+        {target.id} · {target.title}
       </p>
-      <p className="mt-2 font-mono text-xs text-gray-500">
-        {played} of {levels.length} incidents finished. Tap to take the pager.
-      </p>
+      <p className="mt-1 text-sm text-gray-300">{target.teaches}</p>
     </Link>
   );
 }
 
-/** Best score on this browser, or nothing if the level hasn't been finished. */
-export function LevelBadge({ id }: { id: string }) {
-  const result = useProgress()[id];
-  if (!result) return null;
-  return (
-    <span className="font-mono text-xs text-gray-400" aria-label={`Best score ${result.best}, ${result.stars} of 3 stars`}>
-      <span className="text-amber-300">{"★".repeat(result.stars)}</span>
-      <span className="text-gray-600">{"★".repeat(3 - result.stars)}</span> {result.best}
-    </span>
-  );
-}
-
-/** How many of a zone's playable levels this browser has finished. */
-export function ZoneCount({ ids, total }: { ids: string[]; total: number }) {
-  const progress = useProgress();
-  const done = ids.filter((id) => progress[id]).length;
-  return (
-    <span className="ml-3 shrink-0 text-right font-mono text-xs text-gray-500">
-      {done > 0 ? `${done}/${ids.length} done` : `${ids.length}/${total} ready`}
-    </span>
-  );
-}
-
-/** Streak and stars, linking to the progress page. Shows nothing until something is finished. */
+/** Streak and stars, linking to the progress page. Shows nothing until something is cleared. */
 export function ProgressSummary({ ids }: { ids: string[] }) {
   const data = useProgressData();
   const now = useNow();
@@ -75,15 +52,85 @@ export function ProgressSummary({ ids }: { ids: string[] }) {
   const days = now ? streak(data.runs, now) : null;
 
   return (
-    <Link
-      href="/progress"
-      className="flex items-center justify-between rounded-xl border border-white/10 bg-white/5 p-3 active:bg-white/10"
-    >
+    <Link href="/progress" className="flex items-center justify-between rounded-xl border border-white/10 bg-white/5 p-3 active:bg-white/10">
       <span className="font-mono text-sm">
         {days && days.current > 0 && <span className="mr-3">🔥 {days.current}-day streak</span>}
         <span className="text-amber-300">★</span> {sum.stars}/{sum.maxStars}
       </span>
       <span className="text-sm text-emerald-400">Your progress →</span>
     </Link>
+  );
+}
+
+/** Each world's levels as a path of stops, opening one at a time. */
+export function WorldMap({ worlds }: { worlds: MapWorld[] }) {
+  const progress = useProgress();
+  const order = worlds.flatMap((world) => world.levels.map((level) => level.id));
+  const open = (id: string) => {
+    const index = order.indexOf(id);
+    return index === 0 || (index > 0 && cleared(progress, order[index - 1]));
+  };
+
+  return (
+    <div className="flex flex-col gap-4">
+      {worlds.map((world) => (
+        <section key={world.number} className="rounded-xl border border-white/10 bg-white/5 p-4">
+          <p className="font-mono text-xs uppercase tracking-widest text-amber-300">World {world.number}</p>
+          <h2 className="text-lg font-medium">{world.name}</h2>
+          <p className="text-sm text-gray-400">{world.tagline}</p>
+
+          {world.levels.length > 0 ? (
+            <ol className="mt-3 flex flex-col">
+              {world.levels.map((level, i) => {
+                const stars = progress[level.id]?.stars ?? 0;
+                const unlocked = open(level.id);
+                const node = (
+                  <span className="flex items-center gap-3">
+                    <span
+                      className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full border-2 font-mono text-sm ${
+                        stars > 0
+                          ? "border-amber-300 bg-amber-300/15 text-amber-200"
+                          : unlocked
+                            ? "border-emerald-400 bg-emerald-400/15 text-emerald-200"
+                            : "border-white/15 text-gray-500"
+                      }`}
+                    >
+                      {unlocked ? level.id : "🔒"}
+                    </span>
+                    <span className="flex flex-1 flex-col">
+                      <span className={`text-base ${unlocked ? "" : "text-gray-500"}`}>
+                        {level.title}
+                        {level.boss && <span className="ml-2 rounded bg-red-400/20 px-1.5 py-0.5 font-mono text-[11px] text-red-200">BOSS</span>}
+                      </span>
+                      <span className="text-xs text-gray-400">{level.teaches}</span>
+                    </span>
+                    {stars > 0 && (
+                      <span className="font-mono text-sm" aria-label={`${stars} of 3 stars`}>
+                        <span className="text-amber-300">{"★".repeat(stars)}</span>
+                        <span className="text-gray-700">{"★".repeat(3 - stars)}</span>
+                      </span>
+                    )}
+                  </span>
+                );
+                return (
+                  <li key={level.id} className="flex flex-col">
+                    {i > 0 && <span aria-hidden="true" className="ml-5 h-3 w-px bg-white/20" />}
+                    {unlocked ? (
+                      <Link href={`/play/${level.id}`} className="rounded-lg active:bg-white/10">
+                        {node}
+                      </Link>
+                    ) : (
+                      node
+                    )}
+                  </li>
+                );
+              })}
+            </ol>
+          ) : (
+            <p className="mt-2 text-sm text-gray-400">Coming soon: {world.coming.join(" · ")}</p>
+          )}
+        </section>
+      ))}
+    </div>
   );
 }

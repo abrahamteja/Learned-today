@@ -29,10 +29,10 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe("ProgressView", () => {
-  it("invites a first incident when nothing is saved", () => {
+  it("invites a first level when nothing is saved", () => {
     render(<ProgressView levels={levels} />);
     expect(screen.getByText("0 / 6")).toBeTruthy();
-    expect(screen.getByRole("link", { name: "Take the pager" })).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Play the first level" })).toBeTruthy();
   });
 
   it("shows the streak, stars and recent runs", () => {

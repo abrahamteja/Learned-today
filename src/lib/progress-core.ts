@@ -87,7 +87,7 @@ function previousDay(key: string): string {
 }
 
 export interface Streak {
-  /** Days in a row with a finished incident, up to today. Yesterday still counts until today ends. */
+  /** Days in a row with a finished level, up to today. Yesterday still counts until today ends. */
   current: number;
   longest: number;
   playedToday: boolean;
