@@ -31,6 +31,14 @@ export interface FlowEffect {
   batchCapacity?: number;
   /** Retries and reschedules failed batch jobs. */
   orchestrator?: boolean;
+  /** What the event toast says when this gate stops a change. */
+  stops?: string;
+  /** Watches prediction quality, so it notices wrong answers and drift within a second. */
+  monitor?: boolean;
+  /** Keeps every model version, so a rollback is a quick switch instead of a retrain. */
+  versioned?: boolean;
+  /** Retrains and checks a model in a few seconds instead of by hand. */
+  pipeline?: boolean;
 }
 
 /** How a design decision changes the system. */
@@ -46,23 +54,30 @@ export interface FlowMod {
   backfill?: "live" | "pause" | "separate";
   /** A correctness bug that fails the run from the wave's first surprise on, in one sentence. */
   flaw?: string;
+  /** Requests a second each server or model replica handles. */
+  unitCapacity?: number;
+  /** What starts a retrain once a model drifts. */
+  retrain?: "nightly" | "hand" | "alert";
 }
 
-export type Rollout = "all" | "rolling" | "canary" | "bluegreen";
+/** shadow: the new model scores a sample of traffic without answering, and only a good one goes live. */
+export type Rollout = "all" | "rolling" | "canary" | "bluegreen" | "shadow";
 
 export type FlowEvent =
   /** Load multiplies by factor, reached over `ramp` seconds. */
   | { at: number; kind: "spike"; factor: number; until?: number; ramp?: number; label: string }
   | { at: number; kind: "kill"; part: string; label: string }
-  /** A deploy or an upstream change. errorRate 0 is a good change. */
-  | { at: number; kind: "change"; tags: string[]; errorRate: number; label: string }
+  /** A deploy or an upstream change. errorRate 0 is a good change. A silent one gives wrong answers, not errors. */
+  | { at: number; kind: "change"; tags: string[]; errorRate: number; silent?: boolean; label: string }
+  /** A model's answers get worse by `slope` of requests every second until it's retrained. */
+  | { at: number; kind: "drift"; slope: number; label: string }
   /** Extra events a second to recompute, on top of live traffic. */
   | { at: number; kind: "backfill"; amount: number; until: number; label: string }
   /** Analyst queries start scanning more data. */
   | { at: number; kind: "scan"; factor: number; label: string };
 
 export interface FlowSpec {
-  kit: "devops" | "data";
+  kit: "devops" | "data" | "ml";
   /** Requests or events a second. */
   rate: number;
   /** Availability goal. The error budget is what's left over 30 seconds. */
@@ -77,14 +92,20 @@ export interface FlowSpec {
   storeWriteFactor?: number;
   /** When scheduled scaling expects the peak. */
   schedule?: { from: number; to: number };
+  /** Seconds to roll back with no saved versions, when that's slower than usual. */
+  rollbackS?: number;
+  /** Requests a second each server or replica handles, when it isn't 1,000. */
+  unitCapacity?: number;
 }
 
 export interface FlowKit extends Kit {
   path: string[];
   effects: Record<string, FlowEffect>;
-  /** The part that does the work: server or worker. */
+  /** The part that does the work: server, worker or model replica. */
   unitPart: string;
   unit: string;
+  /** Changes roll out by the chosen rollout, instead of all at once. */
+  rollouts?: boolean;
 }
 
 export const UNIT_CAPACITY = 1000;
@@ -93,6 +114,14 @@ export const STORE_CAPACITY = 2000;
 export const COMPLAINT_S = 10;
 /** Seconds for a person to roll back once someone notices. */
 export const HUMAN_ROLLBACK_S = 4;
+/** Share of wrong answers at which a quality monitor notices drift. */
+export const DRIFT_ALERT = 0.02;
+/** Seconds to retrain with a pipeline, and by hand without one. */
+export const PIPELINE_TRAIN_S = 3;
+export const MANUAL_TRAIN_S = 10;
+/** Seconds a shadow run lasts, and the share of capacity it borrows to score its sample. */
+export const SHADOW_S = 5;
+export const SHADOW_COST = 0.2;
 export const AUTOSCALE_MAX = 8;
 
 export interface FlowLevelInput {
@@ -104,6 +133,7 @@ export interface FlowLevelInput {
 interface ChangeState {
   at: number;
   errorRate: number;
+  silent: boolean;
   tags: string[];
   blocked: boolean;
   detectAt: number;
@@ -118,6 +148,8 @@ function exposure(change: ChangeState, second: number): number {
     case "all":
     case "bluegreen":
       return 1;
+    case "shadow":
+      return age < SHADOW_S ? 0 : 1;
     case "rolling":
       return Math.min(1, (age + 1) * 0.25);
     case "canary":
@@ -174,10 +206,14 @@ export function runFlow(kit: FlowKit, level: FlowLevelInput, board: Board, open:
   const budget = ((100 - spec.sloPct) / 100) * RUN_SECONDS;
   const flawAt = mod.flaw ? Math.min(...events.map((event) => event.at), RUN_SECONDS) : RUN_SECONDS;
   const unitTier = kit.parts[kit.unitPart].tier;
+  const perUnit = mod.unitCapacity ?? spec.unitCapacity ?? UNIT_CAPACITY;
+  const ml = kit.unitPart === "replica";
 
   const alive = { ...units };
   const dead: Record<string, number> = {};
   const changes: ChangeState[] = [];
+  const drifts: { at: number; slope: number; fixedAt: number }[] = [];
+  const later: Record<number, string[]> = {};
   let scaled = 0;
   const booting: number[] = [];
   let hotStreak = 0;
@@ -189,7 +225,7 @@ export function runFlow(kit: FlowKit, level: FlowLevelInput, board: Board, open:
   const frames: Frame[] = [];
 
   for (let second = 0; second < RUN_SECONDS; second++) {
-    const labels: string[] = [];
+    const labels: string[] = [...(later[second] ?? [])];
     for (const event of events.filter((e) => e.at === second)) {
       if (event.label) labels.push(event.label);
       if (event.kind === "kill" && alive[event.part] > 0) {
@@ -201,21 +237,46 @@ export function runFlow(kit: FlowKit, level: FlowLevelInput, board: Board, open:
         const gate = Object.entries(kit.effects).find(
           ([id, effect]) => alive[id] > 0 && effect.gate?.some((tag) => event.tags.includes(tag)),
         );
-        const optionGate = optionEffects.some((effect) => effect.gate?.some((tag) => event.tags.includes(tag)));
-        const blocked = Boolean(gate) || optionGate;
-        if (blocked) labels.push(gate ? `${kit.parts[gate[0]].name} stopped it before it shipped.` : "Tests stopped it before it shipped.");
-        const alerts = has(alive, "alerts");
-        const detectAt = event.errorRate > 0 ? second + (alerts ? 1 : COMPLAINT_S) : Infinity;
-        const fast = (alerts && has(alive, "autoRollback")) || rollout === "bluegreen";
+        const optionGate = optionEffects.find((effect) => effect.gate?.some((tag) => event.tags.includes(tag)));
+        const changeRollout = kit.rollouts ? rollout : "all";
+        // A shadow run compares the new model with the old one, so a bad model never goes live.
+        const caughtInShadow = changeRollout === "shadow" && event.errorRate > 0;
+        const blocked = Boolean(gate) || Boolean(optionGate) || caughtInShadow;
+        if (gate || optionGate)
+          labels.push(
+            gate
+              ? (gate[1].stops ?? `${kit.parts[gate[0]].name} stopped it before it shipped.`)
+              : (optionGate?.stops ?? "Tests stopped it before it shipped."),
+          );
+        else if (caughtInShadow)
+          (later[second + SHADOW_S] ??= []).push("The shadow run showed the new model disagreeing, so it never went live.");
+        // Wrong answers raise no errors: only a quality monitor sees them.
+        const watched = event.silent ? has(alive, "monitor") : has(alive, "alerts");
+        const detectAt = event.errorRate > 0 ? second + (watched ? 1 : COMPLAINT_S) : Infinity;
+        // Rolling back a model needs a saved version to go back to.
+        const versioned = spec.rollbackS === undefined || has(alive, "versioned");
+        const fast = (watched && versioned && has(alive, "autoRollback")) || changeRollout === "bluegreen";
         changes.push({
           at: second,
           errorRate: event.errorRate,
+          silent: Boolean(event.silent),
           tags: event.tags,
           blocked,
           detectAt,
-          rollbackAt: detectAt + (fast ? 1 : HUMAN_ROLLBACK_S),
-          rollout: kit.unitPart === "server" ? rollout : "all",
+          rollbackAt: detectAt + (fast ? 1 : versioned ? HUMAN_ROLLBACK_S : (spec.rollbackS ?? HUMAN_ROLLBACK_S)),
+          rollout: changeRollout,
         });
+      } else if (event.kind === "drift") {
+        // A quality monitor notices once wrong answers pass the alert line; otherwise users complain.
+        const monitored = has(alive, "monitor");
+        const firstAge = Math.max(0, Math.ceil(DRIFT_ALERT / event.slope - 1e-9) - 1);
+        const detectAt = second + (monitored ? firstAge + 1 : COMPLAINT_S);
+        const train = has(alive, "pipeline") ? PIPELINE_TRAIN_S : MANUAL_TRAIN_S;
+        const trigger = mod.retrain ?? "hand";
+        const fixedAt =
+          trigger === "nightly" ? Infinity : detectAt + (trigger === "alert" && monitored ? 0 : HUMAN_ROLLBACK_S) + train;
+        drifts.push({ at: second, slope: event.slope, fixedAt });
+        if (Number.isFinite(fixedAt)) (later[fixedAt] ??= []).push("The retrained model is live, and its answers are right again.");
       }
     }
 
@@ -244,19 +305,21 @@ export function runFlow(kit: FlowKit, level: FlowLevelInput, board: Board, open:
 
     // Deploys take servers out while they restart.
     let dip = 0;
+    let shadowing = false;
     for (const change of changes) {
-      if (change.blocked || kit.unitPart !== "server") continue;
       const age = second - change.at;
+      if (change.rollout === "shadow" && age >= 0 && age < SHADOW_S) shadowing = true;
+      if (change.blocked || kit.unitPart !== "server") continue;
       if (change.rollout === "all" && age === 0) dip = Infinity;
-      if (change.rollout === "rolling" && age >= 0 && age < 4) dip = Math.max(dip, UNIT_CAPACITY);
+      if (change.rollout === "rolling" && age >= 0 && age < 4) dip = Math.max(dip, perUnit);
     }
 
     const baseUnits = alive[kit.unitPart];
-    let unitCap = Math.max(0, (baseUnits + scaled) * UNIT_CAPACITY - dip);
+    let unitCap = Math.max(0, (baseUnits + scaled) * perUnit - dip) * (shadowing ? 1 - SHADOW_COST : 1);
     const buffered = has(alive, "buffer");
     if (buffered) {
       const lanes = Object.entries(kit.effects).reduce((sum, [id, e]) => sum + (e.lanes ? e.lanes * alive[id] : 0), 0);
-      unitCap = Math.min(unitCap, lanes * UNIT_CAPACITY);
+      unitCap = Math.min(unitCap, lanes * perUnit);
     }
 
     let failed = 0;
@@ -274,7 +337,12 @@ export function runFlow(kit: FlowKit, level: FlowLevelInput, board: Board, open:
       const routed = entryCap === 0 ? 0 : demand * (1 - deadShare);
       const served = Math.min(routed, unitCap);
       const overflow = routed - served;
-      errorShare = Math.min(1, changes.reduce((sum, c) => sum + exposure(c, second) * c.errorRate, 0));
+      const badModel = changes.reduce((sum, c) => sum + exposure(c, second) * c.errorRate, 0);
+      const drifted = drifts.reduce(
+        (sum, d) => sum + (second >= d.at && second < d.fixedAt ? Math.min(0.5, d.slope * (second - d.at + 1)) : 0),
+        0,
+      );
+      errorShare = Math.min(1, badModel + drifted);
       failed = demand * deadShare + overflow + served * errorShare + (entryCap === 0 ? demand : 0);
       load[kit.path[0]] = entryCap === 0 ? Infinity : demand / entryCap;
       load[unitTier] = unitCap === 0 ? (routed > 0 ? Infinity : 0) : routed / unitCap;
@@ -287,8 +355,16 @@ export function runFlow(kit: FlowKit, level: FlowLevelInput, board: Board, open:
             ? `The deploy restarted servers and left ${n(unitCap)} capacity for ${n(routed)} requests a second.`
             : `Servers overloaded: ${n(routed)} requests a second for ${n(unitCap)} of capacity.`,
         );
-      if (errorShare > 0.001)
-        notes.push(`The bad deploy is failing ${pct(errorShare)} of requests and nobody has rolled it back yet.`);
+      if (shadowing && overflow > 0.001 * demand)
+        notes.unshift(`The shadow run borrowed capacity, leaving ${n(unitCap)} for ${n(routed)} requests a second.`);
+      if (drifted > 0.001)
+        notes.push(`The model has drifted: ${pct(drifted)} of its answers are wrong and it hasn't been retrained yet.`);
+      if (badModel > 0.001)
+        notes.push(
+          ml
+            ? `The new model gives wrong answers to ${pct(badModel)} of requests and nobody has rolled it back yet.`
+            : `The bad deploy is failing ${pct(errorShare)} of requests and nobody has rolled it back yet.`,
+        );
     } else {
       // Ingest, process, store. A buffer holds what workers can't take; without one it's dropped.
       const ingestCap = tierCapacity(alive, kit.path[0]);
@@ -356,7 +432,7 @@ export function runFlow(kit: FlowKit, level: FlowLevelInput, board: Board, open:
 
     // Autoscaling decides now, and new units join after they boot.
     if (scaling === "requests") {
-      const target = Math.min(AUTOSCALE_MAX, Math.max(0, Math.ceil(demand / (UNIT_CAPACITY * 0.8)) - baseUnits));
+      const target = Math.min(AUTOSCALE_MAX, Math.max(0, Math.ceil(demand / (perUnit * 0.8)) - baseUnits));
       const coming = scaled + booting.length;
       if (target > coming) for (let i = coming; i < target; i++) booting.push(second + (has(alive, "warm") ? 1 : 3));
       else if (target < scaled) scaled = target;
@@ -392,8 +468,8 @@ export function runFlow(kit: FlowKit, level: FlowLevelInput, board: Board, open:
     const gauges: Gauge[] =
       kit.unit === "requests"
         ? [
-            { label: "Errors", value: pct(failShare), bad: failShare > 0.001 },
-            { label: "Servers", value: `${baseUnits + scaled}${booting.length ? ` +${booting.length}` : ""}` },
+            { label: ml ? "Failed or wrong" : "Errors", value: pct(failShare), bad: failShare > 0.001 },
+            { label: ml ? "Replicas" : "Servers", value: `${baseUnits + scaled}${booting.length ? ` +${booting.length}` : ""}` },
           ]
         : [
             { label: "Behind", value: Number.isFinite(lag) ? (lag > 3600 ? ">1 h" : `${Math.round(lag)} s`) : "∞", bad: spec.maxLagS !== undefined && lag > spec.maxLagS },

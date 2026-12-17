@@ -2,6 +2,7 @@ import type { GameLevel } from "@/game/level";
 import { world1 } from "./world-1";
 import { world2 } from "./world-2";
 import { world3 } from "./world-3";
+import { world4 } from "./world-4";
 
 export interface World {
   number: number;
@@ -37,9 +38,9 @@ export const worlds: World[] = [
   {
     number: 4,
     name: "MLOps",
-    tagline: "Get models to production and keep them right",
-    levels: [],
-    coming: ["Feature store", "Training pipeline", "Model registry", "Serving", "Boss: model drift"],
+    tagline: "Ship models and keep them right: features, registries, GPUs, drift",
+    levels: world4,
+    coming: [],
   },
   {
     number: 5,

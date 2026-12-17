@@ -20,6 +20,11 @@ const solutions: Record<string, Board> = {
   "3-3": { bought: { lake: 1 }, choices: { layout: "columnar" } },
   "3-4": { bought: { registry: 1 }, choices: { badrows: "dlq" } },
   "3-5": { bought: { batch: 1, airflow: 1, worker: 1, partition: 1 }, choices: { backfill: "separate" } },
+  "4-1": { bought: { replica: 1 }, choices: { features: "store" } },
+  "4-2": { bought: { monitor: 1, rollback: 1 }, choices: { versions: "registry" } },
+  "4-3": { bought: { replica: 4 }, choices: { serving: "batching" } },
+  "4-4": { bought: { monitor: 1, pipeline: 1 }, choices: { retrain: "alert" } },
+  "4-5": { bought: { replica: 3, monitor: 1, pipeline: 1 }, choices: { release: "shadow", serving: "batching", retrain: "alert" } },
 };
 
 // What each level is about: taking one of these off the solution must break a wave.
@@ -39,6 +44,11 @@ const essential: Record<string, string[]> = {
   "3-3": ["lake"],
   "3-4": ["registry"],
   "3-5": ["batch", "airflow", "worker", "partition"],
+  "4-1": ["replica"],
+  "4-2": ["monitor", "rollback"],
+  "4-3": ["replica"],
+  "4-4": ["monitor", "pipeline"],
+  "4-5": ["replica", "monitor", "pipeline"],
 };
 
 const holdsAll = (id: string, board: Board) => {
@@ -47,10 +57,10 @@ const holdsAll = (id: string, board: Board) => {
 };
 
 describe("worlds", () => {
-  it("has six worlds, numbered in order, with the first three playable", () => {
+  it("has six worlds, numbered in order, with the first four playable", () => {
     expect(worlds.map((w) => w.number)).toEqual([1, 2, 3, 4, 5, 6]);
-    expect(worlds.slice(0, 3).map((w) => w.levels.length)).toEqual([5, 5, 5]);
-    for (const world of worlds.slice(0, 3)) {
+    expect(worlds.slice(0, 4).map((w) => w.levels.length)).toEqual([5, 5, 5, 5]);
+    for (const world of worlds.slice(0, 4)) {
       expect(world.coming).toEqual([]);
       expect(world.levels.at(-1)?.boss).toBe(true);
     }
@@ -139,7 +149,8 @@ describe("worlds", () => {
     expect(isUnlocked("1-3", (id) => cleared.has(id))).toBe(false);
     expect(isUnlocked("2-1", (id) => id === "1-5")).toBe(true);
     expect(nextLevel("1-5")?.id).toBe("2-1");
-    expect(nextLevel("3-5")).toBeUndefined();
+    expect(nextLevel("3-5")?.id).toBe("4-1");
+    expect(nextLevel("4-5")).toBeUndefined();
     expect(getLevel("9-9")).toBeUndefined();
   });
 });

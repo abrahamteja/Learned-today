@@ -25,6 +25,7 @@ describe("play", () => {
   it("states the goals in a few words", () => {
     expect(goalsOf(shortener)).toEqual(["p95 under 120 ms", "Hold 29 of 30 seconds", "$850 to spend"]);
     expect(goalsOf(getLevel("3-2")!)).toEqual(["99.9% of events arrive", "At most 20 s behind", "$300 to spend"]);
+    expect(goalsOf(getLevel("4-1")!)).toEqual(["99% of answers right", "$200 to spend"]);
   });
 });
 

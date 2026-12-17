@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { runFlow, type FlowEvent, type FlowLevelInput } from "./flow";
-import { dataKit, devopsKit } from "./kits";
+import { dataKit, devopsKit, mlKit } from "./kits";
 import { RUN_SECONDS } from "./types";
 
 const web: FlowLevelInput = { spec: { kit: "devops", rate: 3000, sloPct: 99.5, rollout: "canary" }, start: { lb: 1, server: 4 }, slots: [] };
@@ -83,5 +83,47 @@ describe("runFlow for pipelines", () => {
     ]);
     expect(result.failedAt).toBe(7);
     expect(result.cause).toBe("Counted twice.");
+  });
+});
+
+describe("runFlow for models", () => {
+  const model: FlowLevelInput = { spec: { kit: "ml", rate: 3000, sloPct: 99, rollout: "all" }, start: { gateway: 1, replica: 3 }, slots: [] };
+  const runModel = (level: FlowLevelInput, events: FlowEvent[], bought: Record<string, number> = {}) =>
+    runFlow(mlKit, level, board(bought), [], events);
+  const wrong: FlowEvent = { at: 5, kind: "change", tags: ["model"], errorRate: 0.12, silent: true, label: "model" };
+
+  it("only notices a model's wrong answers with a quality monitor, not error alerts", () => {
+    expect(runModel(model, [wrong]).cause).toBe("The new model gives wrong answers to 12% of requests and nobody has rolled it back yet.");
+    expect(runModel(model, [wrong], { monitor: 1, rollback: 1 }).passed).toBe(true);
+  });
+
+  it("can't roll back fast without a saved version", () => {
+    const unsaved = { ...model, spec: { ...model.spec, rollbackS: 12 } };
+    expect(runModel(unsaved, [wrong], { monitor: 1, rollback: 1 }).passed).toBe(false);
+  });
+
+  it("keeps a bad model out of production in shadow, at a cost in capacity", () => {
+    const shadow = { ...model, spec: { ...model.spec, rollout: "shadow" as const } };
+    const result = runModel(shadow, [{ ...wrong, errorRate: 0.5 }]);
+    expect(result.passed).toBe(false);
+    expect(result.cause).toBe("The shadow run borrowed capacity, leaving 2,400 for 3,000 requests a second.");
+    const roomy = runModel(shadow, [{ ...wrong, errorRate: 0.5 }], { replica: 1 });
+    expect(roomy.passed).toBe(true);
+    expect(roomy.frames[10].event).toContain("never went live");
+  });
+
+  it("retrains a drifting model, sooner with a monitor and a pipeline", () => {
+    const drift: FlowEvent = { at: 5, kind: "drift", slope: 0.01, label: "drift" };
+    const auto = { ...model, slots: [] };
+    expect(runModel(auto, [drift]).passed).toBe(false);
+    const result = runFlow(mlKit, model, { bought: { monitor: 1, pipeline: 1 }, choices: {} }, [], [drift]);
+    expect(result.passed).toBe(false);
+    const alerted: FlowLevelInput = {
+      ...model,
+      slots: [{ id: "retrain", label: "Retraining", tier: "train", question: "?", options: [{ id: "alert", name: "On alert", icon: "🔔", cost: 0, blurb: "", why: "", mod: { retrain: "alert" } }] }],
+    };
+    const fixed = runFlow(mlKit, alerted, { bought: { monitor: 1, pipeline: 1 }, choices: { retrain: "alert" } }, ["retrain"], [drift]);
+    expect(fixed.passed).toBe(true);
+    expect(fixed.frames[10].event).toContain("retrained model is live");
   });
 });

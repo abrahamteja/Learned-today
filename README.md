@@ -18,7 +18,7 @@ The score is out of 100: 60 for the waves (full marks for holding a wave on the 
 | 1. Web scale | 5, playable | Link shortener, rate limiter, news feed, photo sharing, and a sneaker-drop boss |
 | 2. DevOps | 5, playable | CI/CD pipeline, canary deploys, autoscaling, monitoring, and a Black Friday deploy boss |
 | 3. Data engineering | 5, playable | Batch vs streaming, Kafka, warehouse and lake, data quality, and a backfill boss |
-| 4. MLOps | Coming | Feature store, training pipeline, model registry, serving |
+| 4. MLOps | 5, playable | Feature store, model registry, serving on GPUs, drift and retraining, and a holiday model launch boss |
 | 5. AI engineering | Coming | Vector database, LLM gateway, semantic cache, evals |
 | 6. Security | Coming | HSM and key management, secrets, web firewall, zero trust |
 
@@ -29,7 +29,7 @@ The level content lives in [`src/content/worlds`](src/content/worlds). The world
 Two small, pure engines run the waves. They teach the shape of each trade-off, not real numbers: every part has round capacities, so you can reason about a build in your head the way you would at a whiteboard.
 
 - **Web engine** ([`src/sim/engine.ts`](src/sim/engine.ts)), for World 1. Each second it works out how much traffic reaches every tier: the CDN takes static files off the servers, the cache takes repeat reads off the database, replicas share reads and a queue smooths out writes. Load sets latency, and a wave holds if the slowest common request stays under the goal.
-- **Flow engine** ([`src/game/flow.ts`](src/game/flow.ts)), for Worlds 2 and 3. It tracks an error budget against an SLO. For DevOps it models gates that stop bad changes, rollouts (all at once, rolling, canary, blue-green), how fast alerts notice a problem and how fast it rolls back, health checks and autoscaling with boot time. For data it models ingest, processing and storage, with a Kafka buffer and partitions, lag and freshness, warehouse load from queries, what happens to bad rows, and backfills.
+- **Flow engine** ([`src/game/flow.ts`](src/game/flow.ts)), for Worlds 2, 3 and 4. It tracks an error budget against an SLO. For DevOps it models gates that stop bad changes, rollouts (all at once, rolling, canary, blue-green), how fast alerts notice a problem and how fast it rolls back, health checks and autoscaling with boot time. For data it models ingest, processing and storage, with a Kafka buffer and partitions, lag and freshness, warehouse load from queries, what happens to bad rows, and backfills. For MLOps it covers models that give wrong answers without raising errors (only a quality monitor sees them), model versions and rollback, shadow releases, GPU batching, and drift with retraining.
 
 Socket choices change the model directly: a hashed ID doubles writes, a canary limits a bad deploy to a few users, dropping bad rows loses data, a backfill on the live path starves fresh data.
 
@@ -81,7 +81,7 @@ npm run build
 - [x] Play on the board: parts, sockets and waves, with the quiz at the end
 - [x] World 2: DevOps
 - [x] World 3: Data engineering
-- [ ] World 4: MLOps
+- [x] World 4: MLOps
 - [ ] World 5: AI engineering
 - [ ] World 6: Security
 
