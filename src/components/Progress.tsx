@@ -1,7 +1,9 @@
 "use client";
 
 import Link from "next/link";
-import { useProgress } from "@/lib/progress";
+import { streak, totals } from "@/lib/progress-core";
+import { useProgress, useProgressData } from "@/lib/progress";
+import { useNow } from "@/lib/useNow";
 
 export interface PlayableLevel {
   id: string;
@@ -61,5 +63,27 @@ export function ZoneCount({ ids, total }: { ids: string[]; total: number }) {
     <span className="ml-3 shrink-0 text-right font-mono text-xs text-gray-500">
       {done > 0 ? `${done}/${ids.length} done` : `${ids.length}/${total} ready`}
     </span>
+  );
+}
+
+/** Streak and stars, linking to the progress page. Shows nothing until something is finished. */
+export function ProgressSummary({ ids }: { ids: string[] }) {
+  const data = useProgressData();
+  const now = useNow();
+  const sum = totals(data, ids);
+  if (data.runs.length === 0 && sum.finished === 0) return null;
+  const days = now ? streak(data.runs, now) : null;
+
+  return (
+    <Link
+      href="/progress"
+      className="flex items-center justify-between rounded-xl border border-white/10 bg-white/5 p-3 active:bg-white/10"
+    >
+      <span className="font-mono text-sm">
+        {days && days.current > 0 && <span className="mr-3">🔥 {days.current}-day streak</span>}
+        <span className="text-amber-300">★</span> {sum.stars}/{sum.maxStars}
+      </span>
+      <span className="text-sm text-emerald-400">Your progress →</span>
+    </Link>
   );
 }

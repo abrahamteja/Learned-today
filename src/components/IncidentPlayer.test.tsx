@@ -82,9 +82,10 @@ describe("IncidentPlayer", () => {
     expect(screen.getByText("Deleted but still open")).toBeTruthy();
     expect(screen.getByText(level.lesson)).toBeTruthy();
     expect(screen.getByRole("link", { name: "Next: The slow climb" }).getAttribute("href")).toBe("/play/infra-memory-leak");
-    expect(JSON.parse(window.localStorage.getItem("learned-today:progress:v1")!)).toEqual({
-      "infra-disk-full": { best: 100, stars: 3 },
-    });
+    const saved = JSON.parse(window.localStorage.getItem("learned-today:progress:v1")!);
+    expect(saved.best).toEqual({ "infra-disk-full": { best: 100, stars: 3 } });
+    expect(saved.runs).toHaveLength(1);
+    expect(saved.runs[0]).toMatchObject({ levelId: "infra-disk-full", total: 100, stars: 3, resolved: true });
 
     click("Try again");
     expect(screen.getByRole("heading", { name: "Investigate" })).toBeTruthy();

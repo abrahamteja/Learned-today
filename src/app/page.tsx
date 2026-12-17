@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { NextUp, ZoneCount } from "@/components/Progress";
+import { NextUp, ProgressSummary, ZoneCount } from "@/components/Progress";
 import { playableLevels, zones } from "@/content/zones";
 
 const steps = [
@@ -36,6 +36,7 @@ export default function Home() {
       </header>
 
       <NextUp levels={playable} />
+      <ProgressSummary ids={playable.map((level) => level.id)} />
 
       <section className="flex flex-col gap-3">
         <h2 className="text-sm font-medium uppercase tracking-widest text-gray-400">How an incident works</h2>

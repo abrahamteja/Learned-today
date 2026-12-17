@@ -1,37 +1,46 @@
 import { useSyncExternalStore } from "react";
+import {
+  EMPTY_PROGRESS,
+  mergeProgress,
+  parseProgress,
+  recordRun,
+  type LevelResult,
+  type ProgressData,
+} from "./progress-core";
 
-// Best result per level, kept in this browser until sign-in and saved progress arrive.
+export type { LevelResult, ProgressData, Run } from "./progress-core";
+
+// Progress lives in this browser. A backup code moves it to another device.
+// The key keeps its first name so nobody loses scores saved before run history existed.
 const KEY = "learned-today:progress:v1";
-
-export interface LevelResult {
-  best: number;
-  stars: number;
-}
 
 export type Progress = Record<string, LevelResult>;
 
-const EMPTY: Progress = {};
 const listeners = new Set<() => void>();
 let cachedRaw: string | null = null;
-let cached: Progress = EMPTY;
+let cached: ProgressData = EMPTY_PROGRESS;
 
-function read(): Progress {
+function read(): ProgressData {
   let raw: string | null;
   try {
     raw = window.localStorage.getItem(KEY);
   } catch {
-    return EMPTY;
+    return EMPTY_PROGRESS;
   }
   // useSyncExternalStore needs the same object back while nothing has changed.
   if (raw === cachedRaw) return cached;
   cachedRaw = raw;
-  try {
-    const parsed: unknown = raw ? JSON.parse(raw) : EMPTY;
-    cached = parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as Progress) : EMPTY;
-  } catch {
-    cached = EMPTY;
-  }
+  cached = parseProgress(raw);
   return cached;
+}
+
+function write(data: ProgressData) {
+  try {
+    window.localStorage.setItem(KEY, JSON.stringify(data));
+  } catch {
+    return;
+  }
+  listeners.forEach((listener) => listener());
 }
 
 function subscribe(listener: () => void) {
@@ -46,20 +55,34 @@ function subscribe(listener: () => void) {
   };
 }
 
-/** Record a finished run, keeping the best score for each level. */
-export function saveResult(levelId: string, result: { total: number; stars: number }) {
-  const current = read();
-  const previous = current[levelId];
-  if (previous && previous.best >= result.total) return;
-  try {
-    window.localStorage.setItem(KEY, JSON.stringify({ ...current, [levelId]: { best: result.total, stars: result.stars } }));
-  } catch {
-    return;
-  }
-  listeners.forEach((listener) => listener());
+/** Record a finished run: it joins the history, and the level keeps its best score. */
+export function saveResult(
+  levelId: string,
+  result: { total: number; stars: number; resolved: number },
+  now: Date = new Date(),
+) {
+  write(
+    recordRun(read(), {
+      levelId,
+      at: now.toISOString(),
+      total: result.total,
+      stars: result.stars,
+      resolved: result.resolved > 0,
+    }),
+  );
 }
 
-/** This browser's results. Empty on the server and during hydration. */
+/** Add progress from another device's backup code to this one. */
+export function restoreProgress(incoming: ProgressData) {
+  write(mergeProgress(read(), incoming));
+}
+
+/** Everything this browser has saved. Empty on the server and during hydration. */
+export function useProgressData(): ProgressData {
+  return useSyncExternalStore(subscribe, read, () => EMPTY_PROGRESS);
+}
+
+/** Best result per level. Empty on the server and during hydration. */
 export function useProgress(): Progress {
-  return useSyncExternalStore(subscribe, read, () => EMPTY);
+  return useProgressData().best;
 }

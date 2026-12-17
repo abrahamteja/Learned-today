@@ -71,7 +71,7 @@ npm run build
 - [x] Day 3: the incident screen
 - [x] Day 4: three playable novice infrastructure levels
 - [x] Teaching pass: clue explanations, reasons for every action, root-cause and prevention questions, a debrief, and all eight Infrastructure levels from novice to expert
-- [ ] Day 5: scoring and saved progress (scoring done; progress is kept in the browser for now)
+- [x] Day 5: saved progress: run history, a daily streak, stars, a progress page, and a backup code to move progress between devices (no account needed)
 - [ ] Day 6: Claude-graded root causes
 - [ ] Day 7: polish from real play, screenshots
 
