@@ -1,9 +1,11 @@
-import type { BuildLevel } from "@/sim/level";
+import type { WebLevel } from "@/game/level";
+import { interview, type InterviewDef } from "./interview";
 
-// World 1: classic system design interview problems, played in five stages.
+// World 1: classic system design interview problems. You solve each on the board in two waves:
+// launch traffic, then a twist that needs a design decision. A short quiz ends the level.
 // Numbers are round on purpose so the estimates can be done in your head.
 
-export const world1: BuildLevel[] = [
+const defs: InterviewDef[] = [
   {
     id: "1-1",
     world: 1,
@@ -12,47 +14,6 @@ export const world1: BuildLevel[] = [
     prompt: "Design a service that turns long links into short ones.",
     brief: "Short links get opened far more often than they're made. Plan for the reads.",
     teaches: "Read-heavy design, caching, ID generation",
-    clarify: {
-      pick: 3,
-      questions: [
-        {
-          text: "How many links are made a day, and how often is each one opened?",
-          answer: "About 2 million new links a day. Each one is opened about 100 times.",
-          useful: true,
-          why: "Volume and the read-to-write ratio drive every number that follows.",
-        },
-        {
-          text: "How short does the code need to be, and which characters can it use?",
-          answer: "As short as we can make it. Letters and digits only.",
-          useful: true,
-          why: "The alphabet and length decide how many codes exist, which decides how you generate them.",
-        },
-        {
-          text: "Do links ever expire?",
-          answer: "No. A link lives until its owner deletes it.",
-          useful: true,
-          why: "Links that never expire mean storage and the number of codes only ever grow.",
-        },
-        {
-          text: "Which programming language should I use?",
-          answer: "Whatever you like. It won't change the design.",
-          useful: false,
-          why: "Language rarely changes the architecture. Spend your questions on scale and behavior.",
-        },
-        {
-          text: "Should there be a sign-up page?",
-          answer: "Out of scope for today.",
-          useful: false,
-          why: "Screens and forms eat interview time without telling you anything about scale.",
-        },
-        {
-          text: "Can I use a managed database from a cloud provider?",
-          answer: "Sure, if you can say why it fits.",
-          useful: false,
-          why: "That's your design choice to justify later, not a requirement to clarify.",
-        },
-      ],
-    },
     facts: [
       "2 million new links a day",
       "Each link is opened about 100 times",
@@ -80,20 +41,28 @@ export const world1: BuildLevel[] = [
     deepDive: {
       twist: "A news site imports its archive: 600 new links a second for 12 seconds, on top of normal traffic.",
       question: "How does a server make a new short code?",
+      label: "ID generator",
+      tier: "app",
       events: [{ at: 8, kind: "burst", writes: 600, until: 20, label: "The archive import started!" }],
       options: [
         {
           text: "Hash the long link and keep the first 6 characters",
+          short: "Hash the link",
+          icon: "#️⃣",
           why: "Hashes collide, so every new link needs a lookup first and a retry when it clashes. That doubles the writes.",
           mod: { writeCost: 2 },
         },
         {
           text: "Keep one counter in the database that every server increments",
+          short: "One DB counter",
+          icon: "🔢",
           why: "Every new link waits for the same locked row, so writes top out at a few hundred a second, and that row is a single point of failure.",
           mod: { writeCap: 300 },
         },
         {
           text: "Give each server a block of 1,000 numbers at a time and turn them into letters and digits",
+          short: "ID blocks",
+          icon: "🧱",
           correct: true,
           why: "Servers only touch the shared counter once per 1,000 links, so new links cost one write each and never collide.",
           mod: {},
@@ -128,47 +97,6 @@ export const world1: BuildLevel[] = [
     prompt: "Design a rate limiter for a public API.",
     brief: "A scraper is eating half your capacity. Stop it without hurting real customers.",
     teaches: "Rate limiting, shared counters, atomic updates",
-    clarify: {
-      pick: 3,
-      questions: [
-        {
-          text: "Do we limit by user, by IP address, or both?",
-          answer: "By API key. Each key gets 100 requests a minute.",
-          useful: true,
-          why: "What you count by decides where the counters live and how many there are.",
-        },
-        {
-          text: "How much traffic is there, and how much of it is abuse?",
-          answer: "About 6,000 requests a second at peak. Half of it comes from one scraper.",
-          useful: true,
-          why: "It tells you how much load the limiter saves and how big it needs to be.",
-        },
-        {
-          text: "What should a caller see when they're over the limit?",
-          answer: "A clear error, HTTP 429, with a header saying when to retry.",
-          useful: true,
-          why: "Well-behaved clients back off when you tell them when to retry, which lowers load further.",
-        },
-        {
-          text: "Can we just block the scraper's IP address by hand?",
-          answer: "We did. It came back from a new address the next day.",
-          useful: false,
-          why: "A manual block solves today, not the problem. The interviewer wants a system.",
-        },
-        {
-          text: "Should the limiter be written in Go?",
-          answer: "Any language is fine.",
-          useful: false,
-          why: "The language won't change where the counters live or how they stay correct.",
-        },
-        {
-          text: "What color should the error page be?",
-          answer: "API clients don't see pages.",
-          useful: false,
-          why: "Presentation doesn't matter for an API, and it spends a question.",
-        },
-      ],
-    },
     facts: [
       "6,000 requests a second at peak",
       "Half of it comes from one scraper",
@@ -196,20 +124,28 @@ export const world1: BuildLevel[] = [
     deepDive: {
       twist: "The scraper notices the 429s and doubles its traffic.",
       question: "Where does the limiter keep its counters?",
+      label: "Counter store",
+      tier: "entry",
       events: [{ at: 10, kind: "spike", factor: 2, target: "abuse", until: 25, label: "The scraper doubled its traffic!" }],
       options: [
         {
           text: "In each server's own memory",
+          short: "Server memory",
+          icon: "🧠",
           why: "Behind a load balancer, each server counts on its own, so a key gets its limit once per server. Most of the scraper gets through.",
           mod: { abuseLeak: 0.6 },
         },
         {
           text: "In the main database, one row per API key",
+          short: "Database rows",
+          icon: "🗄️",
           why: "Every single request, even the ones you turn away, now writes to the database. The limiter becomes the load.",
           mod: { limiterDbWrites: 1 },
         },
         {
           text: "In a shared in-memory store, like Redis, with a token bucket per key",
+          short: "Redis buckets",
+          icon: "🪣",
           correct: true,
           why: "Every server sees the same count, updates take well under a millisecond, and the database never hears about it.",
           mod: {},
@@ -238,47 +174,6 @@ export const world1: BuildLevel[] = [
     prompt: "Design the home feed for a social app.",
     brief: "Feeds are read far more than posts are written. Then a celebrity posts.",
     teaches: "Fan-out on write vs read, the celebrity problem",
-    clarify: {
-      pick: 3,
-      questions: [
-        {
-          text: "How many people use it, and how often do they open the feed?",
-          answer: "10 million people a day, each opening the feed about 10 times.",
-          useful: true,
-          why: "Feed opens are the main load. You can't size anything without them.",
-        },
-        {
-          text: "How many followers does a typical account have? Any very big ones?",
-          answer: "Most have a few hundred. A handful of celebrities have tens of millions.",
-          useful: true,
-          why: "Follower counts decide how expensive one post is, and celebrities break the average.",
-        },
-        {
-          text: "How quickly must a new post show up in followers' feeds?",
-          answer: "Within a few seconds is fine.",
-          useful: true,
-          why: "A few seconds of delay lets you do the work in the background instead of while the poster waits.",
-        },
-        {
-          text: "Should the feed be ranked by a machine learning model?",
-          answer: "Later. Get the posts into feeds first.",
-          useful: false,
-          why: "Ranking is a good follow-up, but it's a separate system. Ask once the data flow works.",
-        },
-        {
-          text: "Should I use microservices?",
-          answer: "That's for you to decide and explain.",
-          useful: false,
-          why: "It's a design choice, not a requirement. Asking it spends a question and tells you nothing.",
-        },
-        {
-          text: "What does the like button look like?",
-          answer: "Not today.",
-          useful: false,
-          why: "Interface details don't change the backend.",
-        },
-      ],
-    },
     facts: [
       "10 million people a day, about 10 feed opens each",
       "1 million new posts a day",
@@ -306,6 +201,8 @@ export const world1: BuildLevel[] = [
     deepDive: {
       twist: "A celebrity with 20 million followers posts, and fans pile in to see it.",
       question: "How does the celebrity's post get into followers' feeds?",
+      label: "Feed fan-out",
+      tier: "app",
       events: [
         { at: 10, kind: "burst", writes: 300, until: 22, label: "A celebrity with 20 million followers just posted!" },
         { at: 10, kind: "spike", factor: 1.2, until: 22, label: "" },
@@ -313,16 +210,22 @@ export const world1: BuildLevel[] = [
       options: [
         {
           text: "Push it: copy the post into all 20 million feeds right away",
+          short: "Push to all",
+          icon: "📤",
           why: "One post becomes 20 million writes. Whether they hit the database or a queue, feeds fall minutes behind.",
           mod: { burstFactor: 60 },
         },
         {
           text: "Pull it: build every feed at read time from the accounts you follow",
+          short: "Pull on read",
+          icon: "📥",
           why: "Nothing is precomputed, so every feed open runs a big query. The cache stops helping and the database drowns in reads.",
           mod: { cacheHitRate: 0.2 },
         },
         {
           text: "Mix: push posts from normal accounts, and merge celebrity posts in at read time from the cache",
+          short: "Hybrid",
+          icon: "🔀",
           correct: true,
           why: "Normal posts stay cheap to read, and the celebrity's post is written once and cached once, however many follow them.",
           mod: {},
@@ -351,47 +254,6 @@ export const world1: BuildLevel[] = [
     prompt: "Design a photo-sharing app.",
     brief: "Photos are heavy and users are everywhere. And they want to see their own post right away.",
     teaches: "CDNs, object storage, read replicas, read-your-writes",
-    clarify: {
-      pick: 3,
-      questions: [
-        {
-          text: "How many photos are uploaded and viewed a day?",
-          answer: "500,000 uploads a day. People view about 100 photos each, 1 million people a day.",
-          useful: true,
-          why: "Uploads drive storage; views drive bandwidth and read load.",
-        },
-        {
-          text: "Where are the users?",
-          answer: "All over the world, many of them far from our data center.",
-          useful: true,
-          why: "Distance is latency you can't optimize away in code. It points to serving files near users.",
-        },
-        {
-          text: "How fast must a new photo show up?",
-          answer: "Right away for the person who posted it. Followers can wait a few seconds.",
-          useful: true,
-          why: "It tells you which reads need fresh data and which can be a little stale.",
-        },
-        {
-          text: "Which image format should we use?",
-          answer: "JPEG is fine.",
-          useful: false,
-          why: "Formats matter later. They don't change the architecture at this stage.",
-        },
-        {
-          text: "Do we need photo filters?",
-          answer: "Not today.",
-          useful: false,
-          why: "A feature question, not a scale question.",
-        },
-        {
-          text: "Can I use a NoSQL database?",
-          answer: "If you can say why.",
-          useful: false,
-          why: "Your call to make and justify, not a requirement.",
-        },
-      ],
-    },
     facts: [
       "500,000 uploads a day, about 2 MB each",
       "1 million people a day, about 100 photo views each",
@@ -419,20 +281,28 @@ export const world1: BuildLevel[] = [
     deepDive: {
       twist: "Replicas run a few seconds behind the primary. People post a photo, open their profile, and it isn't there.",
       question: "Where do you read a user's own profile from right after they post?",
+      label: "Read routing",
+      tier: "data",
       events: [{ at: 10, kind: "spike", factor: 1.1, until: 20, label: "Replication fell 5 seconds behind!" }],
       options: [
         {
           text: "From any replica, like every other read",
+          short: "Any replica",
+          icon: "📚",
           why: "For a few seconds after posting, people can't see their own photo. They post it again and you get duplicates.",
           mod: { flaw: "People who just posted can't see their own photo, so they post it again." },
         },
         {
           text: "Send every read to the primary",
+          short: "All to primary",
+          icon: "🎯",
           why: "Fresh everywhere, but the primary now carries every read and falls over. The replicas sit idle.",
           mod: { primaryReadShare: 1 },
         },
         {
           text: "Read from the primary for a minute after a user writes, and from replicas otherwise",
+          short: "Primary after write",
+          icon: "⏱️",
           correct: true,
           why: "Only the poster needs fresh data, and only briefly, so the primary takes a tiny share of reads.",
           mod: { primaryReadShare: 0.05 },
@@ -462,47 +332,6 @@ export const world1: BuildLevel[] = [
     prompt: "Design checkout for a limited sneaker drop: 1,000 pairs, 200,000 buyers.",
     brief: "Everyone taps Buy in the same minute. Don't fall over, and never sell a pair twice.",
     teaches: "Hot keys, queues, atomic stock, idempotency",
-    clarify: {
-      pick: 3,
-      questions: [
-        {
-          text: "How many buyers, and how much stock?",
-          answer: "About 200,000 people in the first minute, for 1,000 pairs.",
-          useful: true,
-          why: "The ratio tells you nearly everyone will hear 'sold out', so that answer must be cheap.",
-        },
-        {
-          text: "Is selling a few more pairs than we have ever acceptable?",
-          answer: "Never. Every sale has to be real.",
-          useful: true,
-          why: "Strict correctness on stock rules out designs that read, then write, without a lock or atomic step.",
-        },
-        {
-          text: "What happens if a buyer's payment fails?",
-          answer: "Their pair goes back on sale within a few minutes.",
-          useful: true,
-          why: "Reservations need a timeout, so stock is held, not sold, until payment clears.",
-        },
-        {
-          text: "Can we just buy bigger servers?",
-          answer: "Bigger servers won't help if everything waits on one row.",
-          useful: false,
-          why: "The bottleneck is one hot inventory row, not CPU. Scaling up doesn't fix contention.",
-        },
-        {
-          text: "What should the countdown timer look like?",
-          answer: "Not your problem today.",
-          useful: false,
-          why: "A screen detail, not a scale question.",
-        },
-        {
-          text: "Which payment provider do we use?",
-          answer: "We have one. Treat it as a black box.",
-          useful: false,
-          why: "The provider matters less than how you handle retries and failures around it.",
-        },
-      ],
-    },
     facts: [
       "200,000 buyers in the first minute",
       "1,000 pairs in stock",
@@ -530,6 +359,8 @@ export const world1: BuildLevel[] = [
     deepDive: {
       twist: "The drop opens and thousands of buy orders land in the same few seconds.",
       question: "How do you take a pair out of stock?",
+      label: "Stock counter",
+      tier: "data",
       events: [
         { at: 8, kind: "burst", writes: 800, until: 20, label: "The drop is open! Buy orders are flooding in." },
         { at: 12, kind: "kill", part: "server", label: "A server crashed under the load!" },
@@ -537,17 +368,23 @@ export const world1: BuildLevel[] = [
       options: [
         {
           text: "Each purchase locks the stock row in the database, checks it and takes one",
+          short: "Lock the row",
+          icon: "🔒",
           why: "Correct, but every buyer waits in line for one row. Orders time out long before the line clears.",
           mod: { writeCap: 200 },
         },
         {
           text: "Take one off an atomic counter in the cache, then queue the order for the database",
+          short: "Atomic + queue",
+          icon: "⚛️",
           correct: true,
           why: "The cache decrements stock in one step thousands of times a second, and the queue feeds orders to the database at a pace it can take.",
           mod: {},
         },
         {
           text: "Check stock in the app, then write the order without a lock",
+          short: "No lock",
+          icon: "🙈",
           why: "Two buyers read '1 left' at the same moment and both get it. You sell pairs you don't have.",
           mod: { flaw: "Two buyers saw the last pair at the same moment and both bought it. You oversold." },
         },
@@ -568,3 +405,5 @@ export const world1: BuildLevel[] = [
     takeaway: "Protect the hot spot: atomic counters in memory, a queue in front of the database, and idempotent orders.",
   },
 ];
+
+export const world1: WebLevel[] = defs.map(interview);

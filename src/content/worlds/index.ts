@@ -1,11 +1,13 @@
-import type { BuildLevel } from "@/sim/level";
+import type { GameLevel } from "@/game/level";
 import { world1 } from "./world-1";
+import { world2 } from "./world-2";
+import { world3 } from "./world-3";
 
 export interface World {
   number: number;
   name: string;
   tagline: string;
-  levels: BuildLevel[];
+  levels: GameLevel[];
   /** Topics for worlds that aren't built yet. */
   coming: string[];
 }
@@ -21,16 +23,16 @@ export const worlds: World[] = [
   {
     number: 2,
     name: "DevOps",
-    tagline: "Ship safely and stay up",
-    levels: [],
-    coming: ["CI/CD", "Canary deploys", "Autoscaling", "Monitoring", "Boss: a bad deploy at peak"],
+    tagline: "Ship safely and stay up: pipelines, canaries, autoscaling, alerts",
+    levels: world2,
+    coming: [],
   },
   {
     number: 3,
     name: "Data engineering",
-    tagline: "Move and shape data at scale",
-    levels: [],
-    coming: ["Batch vs streaming", "Kafka", "Warehouse and lake", "Airflow", "Boss: the backfill"],
+    tagline: "Keep data fresh and right: streaming, Kafka, warehouses, backfills",
+    levels: world3,
+    coming: [],
   },
   {
     number: 4,
@@ -56,13 +58,13 @@ export const worlds: World[] = [
 ];
 
 /** Every playable level, in play order. */
-export const levels: BuildLevel[] = worlds.flatMap((world) => world.levels);
+export const levels: GameLevel[] = worlds.flatMap((world) => world.levels);
 
-export function getLevel(id: string): BuildLevel | undefined {
+export function getLevel(id: string): GameLevel | undefined {
   return levels.find((level) => level.id === id);
 }
 
-export function nextLevel(id: string): BuildLevel | undefined {
+export function nextLevel(id: string): GameLevel | undefined {
   const index = levels.findIndex((level) => level.id === id);
   return index === -1 ? undefined : levels[index + 1];
 }

@@ -69,9 +69,25 @@ body {
   animation: pop 0.25s ease-out;
 }
 
+/* An empty design socket on the board pulses until it's filled. */
+@keyframes pulse-socket {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 rgba(252, 211, 77, 0.5);
+  }
+  50% {
+    box-shadow: 0 0 0 4px rgba(252, 211, 77, 0);
+  }
+}
+
+.socket {
+  animation: pulse-socket 1.2s ease-in-out infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .flow-dot,
   .shake,
+  .socket,
   .pop {
     animation: none;
   }

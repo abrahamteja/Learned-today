@@ -1,52 +1,51 @@
 # Learned Today
 
-System design, played. Every level is a classic system design interview problem, like a link shortener, a rate limiter or a news feed, played in the same five stages a real interview follows. Your numbers and choices feed a traffic simulation, so a weak design actually falls over.
+System design, played. You solve each level on a board: drop parts into place, plug a design choice into a socket, and watch traffic flow through it. Waves of events hit your build, and a weak design actually falls over. A short quiz at the end locks in what you learned.
 
 ## How a level works
 
-1. **Clarify:** the interviewer gives you the prompt. Pick the questions worth asking from a list; good ones reveal the scale and behavior, weak ones waste a turn. Then you get the requirements.
-2. **Estimate:** back-of-the-envelope math, such as peak requests a second, storage a year, or how long a short code must be. Every answer shows the working.
-3. **Design:** buy parts within the budget (load balancers, servers, caches, CDNs, read replicas, queues, rate limiters) and run 30 seconds of traffic. Each tier lights up green, amber or red as it fills. If something breaks, you see when and why ("The database can't keep up with reads: 4,554 a second for 1,954") and fix it.
-4. **Deep dive:** a twist hits, like a bulk import, a celebrity post or a replica falling behind, and you choose how the design handles it. Each choice changes the simulation: a hashed ID doubles writes, a shared counter becomes a hot row, reading from any replica shows stale data. You can add parts and try again.
-5. **Wrap-up:** one follow-up question, then a scorecard.
+1. **Read the problem:** the prompt, the requirements, the goals (such as "p95 under 200 ms" or "99.9% of events arrive") and your budget in coins.
+2. **Build on the board:** tap parts from the tray into their tier: load balancers, servers, caches, CDNs, queues, staging, alerts, Kafka, warehouses and more. Some tiers have a socket where you plug in a design choice, like how IDs are made, how a release rolls out or what happens to bad rows. The budget is a hard limit, so you can't buy what you can't afford.
+3. **Survive the waves:** each level has two or three waves of 30 simulated seconds, such as launch day, a traffic spike, a bad deploy or a server dying. Dots flow through the board, the health bar drops as things break, and if the build goes down you see when and why ("💥 Down at 0:12", with the cause and why your choice broke). Fix it and run the wave again.
+4. **Pass the quiz:** three questions on the level's ideas. You need two right to clear the level, and you can retake it.
 
-The scorecard is out of 100: clarify 15, estimate 20, design 25 (holding up, and staying on budget), deep dive 25 (most for the right approach on the first try) and wrap-up 15. 90 or more earns three stars, 70 or more two. A level unlocks once you finish the one before it.
+The score is out of 100: 60 for the waves (full marks for holding a wave on the first try, less on later tries) and 40 for the quiz (first attempt). 90 or more earns three stars, 70 or more two. A level unlocks once you clear the one before it.
 
 ## Worlds
 
 | World | Levels | Covers |
 | --- | --- | --- |
 | 1. Web scale | 5, playable | Link shortener, rate limiter, news feed, photo sharing, and a sneaker-drop boss |
-| 2. DevOps | Coming | CI/CD, canary deploys, autoscaling, monitoring |
-| 3. Data engineering | Coming | Batch vs streaming, Kafka, warehouse and lake, Airflow |
+| 2. DevOps | 5, playable | CI/CD pipeline, canary deploys, autoscaling, monitoring, and a Black Friday deploy boss |
+| 3. Data engineering | 5, playable | Batch vs streaming, Kafka, warehouse and lake, data quality, and a backfill boss |
 | 4. MLOps | Coming | Feature store, training pipeline, model registry, serving |
 | 5. AI engineering | Coming | Vector database, LLM gateway, semantic cache, evals |
 | 6. Security | Coming | HSM and key management, secrets, web firewall, zero trust |
 
-The level content lives in [`src/content/worlds`](src/content/worlds). The other worlds list their topics in the app as "coming soon".
+The level content lives in [`src/content/worlds`](src/content/worlds). The worlds still to come list their topics in the app as "coming soon".
 
 ## The simulation
 
-[`src/sim/engine.ts`](src/sim/engine.ts) is a small, pure model of a web system. A build is a count of each part. Each second it works out how much traffic reaches every tier: the CDN takes static files off the servers, the cache takes repeat reads off the database, replicas share reads and a queue smooths out writes. Load on each tier sets its latency, and a level passes if the slowest common request stays under the speed goal for 95% of the run.
+Two small, pure engines run the waves. They teach the shape of each trade-off, not real numbers: every part has round capacities, so you can reason about a build in your head the way you would at a whiteboard.
 
-It is meant to teach the shape of each trade-off, not to predict real numbers. Every part has round capacities (a server handles 1,000 requests a second), so you can reason about a build in your head the way you would at a whiteboard.
+- **Web engine** ([`src/sim/engine.ts`](src/sim/engine.ts)), for World 1. Each second it works out how much traffic reaches every tier: the CDN takes static files off the servers, the cache takes repeat reads off the database, replicas share reads and a queue smooths out writes. Load sets latency, and a wave holds if the slowest common request stays under the goal.
+- **Flow engine** ([`src/game/flow.ts`](src/game/flow.ts)), for Worlds 2 and 3. It tracks an error budget against an SLO. For DevOps it models gates that stop bad changes, rollouts (all at once, rolling, canary, blue-green), how fast alerts notice a problem and how fast it rolls back, health checks and autoscaling with boot time. For data it models ingest, processing and storage, with a Kafka buffer and partitions, lag and freshness, warehouse load from queries, what happens to bad rows, and backfills.
 
-Design decisions in the deep dive change the model directly: extra writes per request, a cap on one locked row, a lower cache hit rate, reads forced to the primary, or a correctness flaw such as overselling.
+Socket choices change the model directly: a hashed ID doubles writes, a canary limits a bad deploy to a few users, dropping bad rows loses data, a backfill on the live path starves fresh data.
 
-The tests check every level both ways: the intended build passes on budget and a build missing the key idea fails, and in the deep dive only the right approach holds.
+The tests check every level: the intended build holds every wave on budget, each key part is needed, and only the right socket choice holds.
 
 ## Writing a level
 
-A level is a typed object in [`src/content/worlds`](src/content/worlds), checked against [`src/sim/level.ts`](src/sim/level.ts):
+A level is a typed object in [`src/content/worlds`](src/content/worlds), checked against [`src/game/level.ts`](src/game/level.ts):
 
-- **prompt** and **brief:** what the interviewer asks, and the scenario in a line.
-- **clarify:** the questions to choose from, each with the interviewer's answer, whether it's worth asking and why. Exactly `pick` of them are.
-- **facts** and **estimates:** the requirements, and the estimation questions with the working.
-- **traffic**, **goal**, **start**, **palette** and **events:** the design run.
-- **deepDive:** the twist's story and events, and the approaches to choose from, each with a `mod` that changes the simulation.
-- **question** and **takeaway:** the follow-up and the line to remember.
+- **prompt**, **brief**, **facts** and **budget:** what you're asked to build, the scenario in a line, the requirements and the coins to spend.
+- **spec**, **start** and **palette:** the traffic or data the engine runs, the parts already on the board, and the parts you can buy.
+- **slots:** the sockets, each with its options, their cost, why each one holds or breaks, and the effect it has on the engine.
+- **waves:** each wave's title, brief and events, and which sockets it opens.
+- **quiz** and **takeaway:** three questions with one right answer each, and the line to remember.
 
-The problems are classic interview topics; the content is written for this game.
+Add the level's solution to [`worlds.test.ts`](src/content/worlds/worlds.test.ts), and the tests check it can be beaten only the right way. The problems are classic interview topics; the content is written for this game.
 
 ## Stack
 
@@ -79,8 +78,9 @@ npm run build
 - [x] Saved progress: run history, a daily streak, stars and a backup code
 - [x] Redesign as a build-and-survive architecture game, with the simulation engine
 - [x] World 1: Web scale, five levels with a boss
-- [ ] World 2: DevOps
-- [ ] World 3: Data engineering
+- [x] Play on the board: parts, sockets and waves, with the quiz at the end
+- [x] World 2: DevOps
+- [x] World 3: Data engineering
 - [ ] World 4: MLOps
 - [ ] World 5: AI engineering
 - [ ] World 6: Security

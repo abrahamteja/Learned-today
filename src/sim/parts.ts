@@ -11,18 +11,19 @@ export interface PartInfo {
   name: string;
   tier: Tier;
   cost: number;
+  icon: string;
   /** One line, shown in the parts tray. */
   blurb: string;
 }
 
 export const PARTS: Record<PartKind, PartInfo> = {
-  cdn: { kind: "cdn", name: "CDN", tier: "edge", cost: 60, blurb: "Serves images and scripts near your users" },
-  limiter: { kind: "limiter", name: "Rate limiter", tier: "entry", cost: 40, blurb: "Turns away callers over their limit" },
-  lb: { kind: "lb", name: "Load balancer", tier: "entry", cost: 50, blurb: "Spreads traffic over healthy servers" },
-  server: { kind: "server", name: "Server", tier: "app", cost: 100, blurb: "Handles 1,000 requests a second" },
-  cache: { kind: "cache", name: "Cache", tier: "cache", cost: 80, blurb: "Answers repeat reads from memory" },
-  replica: { kind: "replica", name: "Read replica", tier: "data", cost: 150, blurb: "A copy of the database for reads" },
-  queue: { kind: "queue", name: "Queue", tier: "data", cost: 100, blurb: "Holds writes so the database can catch up" },
+  cdn: { kind: "cdn", icon: "🌍", name: "CDN", tier: "edge", cost: 60, blurb: "Serves images and scripts near your users" },
+  limiter: { kind: "limiter", icon: "🚦", name: "Rate limiter", tier: "entry", cost: 40, blurb: "Turns away callers over their limit" },
+  lb: { kind: "lb", icon: "🔀", name: "Load balancer", tier: "entry", cost: 50, blurb: "Spreads traffic over healthy servers" },
+  server: { kind: "server", icon: "🖥️", name: "Server", tier: "app", cost: 100, blurb: "Handles 1,000 requests a second" },
+  cache: { kind: "cache", icon: "⚡", name: "Cache", tier: "cache", cost: 80, blurb: "Answers repeat reads from memory" },
+  replica: { kind: "replica", icon: "📚", name: "Read replica", tier: "data", cost: 150, blurb: "A copy of the database for reads" },
+  queue: { kind: "queue", icon: "📬", name: "Queue", tier: "data", cost: 100, blurb: "Holds writes so the database can catch up" },
 };
 
 export const TIER_LABEL: Record<Tier, string> = {

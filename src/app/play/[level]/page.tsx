@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
-import { BuildPlayer } from "@/components/BuildPlayer";
+import { GamePlayer } from "@/components/GamePlayer";
 import { getLevel, levels, nextLevel } from "@/content/worlds";
 
 export function generateStaticParams() {
@@ -18,5 +18,5 @@ export default async function PlayPage({ params }: PageProps<"/play/[level]">) {
   const level = getLevel(id);
   if (!level) notFound();
   const next = nextLevel(level.id);
-  return <BuildPlayer level={level} next={next && { id: next.id, title: next.title }} />;
+  return <GamePlayer level={level} next={next && { id: next.id, title: next.title, world: next.world }} />;
 }
