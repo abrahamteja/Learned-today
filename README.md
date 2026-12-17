@@ -1,5 +1,9 @@
 # Learned Today
 
+**[Play it in your browser →](https://learned-today.vercel.app)** · Free, no sign-up, works on your phone.
+
+![A level on the board: a bot flood overloads two servers, and the run goes down at 0:05](docs/board.svg)
+
 System design, played. You solve each level on a board: drop parts into place, plug a design choice into a socket, and watch traffic flow through it. Waves of events hit your build, and a weak design actually falls over. A short quiz at the end locks in what you learned.
 
 ## How a level works
