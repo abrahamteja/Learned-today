@@ -35,4 +35,25 @@ describe("WorldMap", () => {
     expect(screen.queryByText("2-2")).toBeNull();
     expect(screen.getAllByText("🔒")).toHaveLength(2);
   });
+
+  it("shows story levels by number under their chapters", () => {
+    const story = {
+      number: 0,
+      name: "Story mode",
+      tagline: "Grow one company",
+      kicker: "Start here",
+      chapters: [{ number: 1, name: "The garage", tagline: "One server" }],
+      levels: [
+        { ...level("story-1"), badge: "1", chapter: 1 },
+        { ...level("story-2"), badge: "2", chapter: 1 },
+      ],
+      coming: [],
+    };
+    render(<WorldMap worlds={[story]} />);
+    expect(screen.getByText("Start here")).toBeTruthy();
+    expect(screen.getByText("Chapter 1 · The garage")).toBeTruthy();
+    expect(screen.getByText("1")).toBeTruthy();
+    expect(screen.queryByText("story-1")).toBeNull();
+    expect(screen.getAllByText("🔒")).toHaveLength(1);
+  });
 });

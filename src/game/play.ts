@@ -2,6 +2,9 @@ import { explainCause, simulate } from "@/sim/engine";
 import { PARTS, PART_KINDS, TIERS, TIER_LABEL, emptyBuild, type Build } from "@/sim/parts";
 import { runFlow } from "./flow";
 import { flowKits } from "./kits";
+import { canvasSpend, cleanCanvas, wire, wireBoard } from "./canvas";
+import { runStory } from "./story";
+import { storyKit } from "./story-kit";
 import type { GameLevel } from "./level";
 import type { Board, Frame, Kit, Run, SlotOption } from "./types";
 
@@ -11,6 +14,7 @@ const webKit: Kit = {
 };
 
 export function kitFor(level: GameLevel): Kit {
+  if (level.engine === "story") return storyKit;
   return level.engine === "web" ? webKit : flowKits[level.spec.kit];
 }
 
@@ -31,6 +35,10 @@ export function chosenOption(level: GameLevel, board: Board, slotId: string): Sl
 /** Money spent: parts bought plus the design choices plugged in. Parts on the board at the start are free. */
 export function boardCost(level: GameLevel, board: Board, wave: number): number {
   const kit = kitFor(level);
+  if (level.engine === "story" && board.canvas) {
+    const choices = openSlots(level, wave).reduce((sum, id) => sum + (chosenOption(level, board, id)?.cost ?? 0), 0);
+    return canvasSpend(storyKit, board.canvas) + choices;
+  }
   const parts = Object.entries(board.bought).reduce((sum, [id, count]) => sum + (kit.parts[id]?.cost ?? 0) * count, 0);
   const choices = openSlots(level, wave).reduce((sum, id) => sum + (chosenOption(level, board, id)?.cost ?? 0), 0);
   return parts + choices;
@@ -49,6 +57,14 @@ const pct = (value: number) => `${Math.round(value * 1000) / 10}%`;
 /** Run the board through one wave of the level. Pure. */
 export function runWave(level: GameLevel, board: Board, wave: number): Run {
   const open = openSlots(level, wave);
+  if (level.engine === "story") {
+    // On the board, a part works only where you put it in the flow. Without a board, the parts count
+    // as the start plus what was bought, each in its usual place.
+    const counts: Record<string, number> = { ...level.start };
+    for (const [id, n] of Object.entries(board.bought)) counts[id] = (counts[id] ?? 0) + n;
+    const wiring = board.canvas ? wireBoard(storyKit, board.canvas) : wire(storyKit, cleanCanvas(counts), true);
+    return runStory(storyKit, level, board, open, level.waves[wave].events, wiring);
+  }
   if (level.engine === "flow") {
     return runFlow(flowKits[level.spec.kit], level, board, open, level.waves[wave].events);
   }
@@ -100,6 +116,11 @@ export function budgetFor(level: GameLevel, senior = false): number {
 export function goalsOf(level: GameLevel, senior = false): string[] {
   const money = `$${budgetFor(level, senior)} to spend`;
   if (level.engine === "web") return [`p95 under ${level.spec.p95Ms} ms`, "Hold 29 of 30 seconds", money];
+  if (level.engine === "story") {
+    const goals = [`${level.spec.sloPct}% of requests succeed`, "No breaches", "Pass the reviewer"];
+    if (level.spec.maxLagS !== undefined) goals.push(`Jobs at most ${level.spec.maxLagS} s late`);
+    return [...goals, money];
+  }
   const what = {
     devops: "of requests succeed",
     data: "of events arrive",

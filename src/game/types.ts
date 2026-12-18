@@ -1,3 +1,4 @@
+import type { Canvas } from "./canvas";
 // The shared shape of every level, whatever world it's in. Each world has an engine that
 // turns a board (parts plus design choices) into a run, one simulated second at a time.
 
@@ -94,6 +95,8 @@ export interface Frame {
   health: number;
   /** Share of traffic failing this second, 0 to 1. */
   failing: number;
+  /** Customer requests answered this second, when the engine counts them. */
+  served?: number;
   event?: string;
   /** What's going wrong, in a sentence, when something is. */
   cause?: string;
@@ -110,6 +113,8 @@ export interface Run {
 export interface Board {
   bought: Record<string, number>;
   choices: Record<string, string>;
+  /** Story mode: where each part sits and how they're linked. Without it, everything bought counts as wired. */
+  canvas?: Canvas;
 }
 
 export const RUN_SECONDS = 30;

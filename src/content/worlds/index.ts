@@ -1,4 +1,5 @@
 import type { GameLevel } from "@/game/level";
+import { chapters, storyLevels } from "../story";
 import { world1 } from "./world-1";
 import { world2 } from "./world-2";
 import { world3 } from "./world-3";
@@ -13,9 +14,22 @@ export interface World {
   levels: GameLevel[];
   /** Topics for worlds that aren't built yet. */
   coming: string[];
+  /** Story mode groups its levels into chapters. */
+  chapters?: { number: number; name: string; tagline: string }[];
 }
 
+/** World 0 is story mode: one company grows from one server to many services. The numbered worlds are practice. */
+export const STORY_WORLD = 0;
+
 export const worlds: World[] = [
+  {
+    number: STORY_WORLD,
+    name: "Story mode",
+    tagline: "Grow Rootcart from one server to a company of many services, one level at a time",
+    levels: storyLevels,
+    coming: [],
+    chapters,
+  },
   {
     number: 1,
     name: "Web scale",
@@ -72,7 +86,6 @@ export function nextLevel(id: string): GameLevel | undefined {
   return index === -1 ? undefined : levels[index + 1];
 }
 
-/** Like Mario: a level opens once the one before it is cleared. */
 /** The first level of every world is always open, so a player can start anywhere. The rest open in order. */
 export function isUnlocked(id: string, cleared: (id: string) => boolean): boolean {
   const index = levels.findIndex((level) => level.id === id);
@@ -83,4 +96,19 @@ export function isUnlocked(id: string, cleared: (id: string) => boolean): boolea
 
 export function worldName(number: number): string {
   return worlds.find((world) => world.number === number)?.name ?? "";
+}
+
+/** What a level is called in text: "Level 3" in story mode, "Level 2-4" in a practice world. */
+export function levelName(level: { id: string; world: number; number: number }): string {
+  return level.world === STORY_WORLD ? `Level ${level.number}` : `Level ${level.id}`;
+}
+
+/** The short code on a level's map stop: "3" in story mode, "2-4" in a practice world. */
+export function levelBadge(level: { id: string; world: number; number: number }): string {
+  return level.world === STORY_WORLD ? String(level.number) : level.id;
+}
+
+/** Where a level lives, like "Story mode" or "World 2: DevOps". */
+export function placeName(world: number): string {
+  return world === STORY_WORLD ? worldName(world) : `World ${world}: ${worldName(world)}`;
 }

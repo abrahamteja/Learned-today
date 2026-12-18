@@ -16,9 +16,9 @@ const holdsAll = (id: string, board: Board) => {
 };
 
 describe("worlds", () => {
-  it("has six worlds, numbered in order, all playable", () => {
-    expect(worlds.map((w) => w.number)).toEqual([1, 2, 3, 4, 5, 6]);
-    expect(worlds.map((w) => w.levels.length)).toEqual([5, 5, 5, 5, 5, 5]);
+  it("has story mode first, then six practice worlds, all playable", () => {
+    expect(worlds.map((w) => w.number)).toEqual([0, 1, 2, 3, 4, 5, 6]);
+    expect(worlds.map((w) => w.levels.length)).toEqual([20, 5, 5, 5, 5, 5, 5]);
     for (const world of worlds) {
       expect(world.coming).toEqual([]);
       expect(world.levels.at(-1)?.boss).toBe(true);
@@ -27,7 +27,7 @@ describe("worlds", () => {
 
   it("gives every level a unique id that matches its world and number", () => {
     expect(new Set(levels.map((l) => l.id)).size).toBe(levels.length);
-    for (const level of levels) expect(level.id).toBe(`${level.world}-${level.number}`);
+    for (const level of levels) expect(level.id).toBe(level.world === 0 ? `story-${level.number}` : `${level.world}-${level.number}`);
   });
 
   it("has a solution for every level", () => {
@@ -111,7 +111,11 @@ describe("worlds", () => {
 
   it("opens the first level of every world, then the rest one at a time", () => {
     const cleared = new Set(["1-1"]);
-    for (const world of worlds) expect(isUnlocked(`${world.number}-1`, () => false), `${world.number}-1`).toBe(true);
+    for (const world of worlds) expect(isUnlocked(world.levels[0].id, () => false), world.levels[0].id).toBe(true);
+    expect(isUnlocked("story-2", () => false)).toBe(false);
+    expect(isUnlocked("story-2", (id) => id === "story-1")).toBe(true);
+    expect(nextLevel("story-1")?.id).toBe("story-2");
+    expect(nextLevel("story-20")?.id).toBe("1-1");
     expect(isUnlocked("1-2", (id) => cleared.has(id))).toBe(true);
     expect(isUnlocked("1-3", (id) => cleared.has(id))).toBe(false);
     expect(isUnlocked("2-2", () => false)).toBe(false);
