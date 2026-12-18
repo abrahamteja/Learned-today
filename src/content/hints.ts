@@ -52,7 +52,9 @@ export function cluesFor(level: GameLevel): [string, string] {
     .filter((t) => build.some(([id]) => kit.parts[id]?.tier === t.id))
     .map((t) => t.label);
   const parts = build.map(([id, n]) => `${kit.parts[id]?.name ?? id} ×${n}`);
-  const first = `The leanest build only adds parts to ${tiers.length > 1 ? "these tiers" : "this tier"} on the board: ${andList(tiers)}. Everything else is enough as it is.`;
-  const second = `By the last wave, the leanest build has bought ${andList(parts)}${sockets ? ", with the right choice in every socket" : ""}.`;
+  const story = level.engine === "story";
+  const first = `The leanest build only adds parts to ${tiers.length > 1 ? "these tiers" : "this tier"} on the ${story ? "canvas" : "board"}: ${andList(tiers)}. Everything else is enough as it is.`;
+  const wired = story ? ", each one linked to the parts it serves" : "";
+  const second = `By the last wave, the leanest build has bought ${andList(parts)}${wired}${sockets ? ", with the right choice in every socket" : ""}.`;
   return [first, second];
 }

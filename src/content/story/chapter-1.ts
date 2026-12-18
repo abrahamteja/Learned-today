@@ -1,6 +1,7 @@
 import type { StoryDef } from "./build";
 
-// Chapter 1, The garage: one server and one database, then the basics every real site needs.
+// Chapter 1, Foundations: the system every site grows into: DNS, servers, a database, load balancers, a CDN,
+// a cache, read replicas, a queue and failover. Security, logs, alerts and backups from the first day.
 
 export const chapter1: StoryDef[] = [
   {
@@ -17,12 +18,11 @@ export const chapter1: StoryDef[] = [
       "They pay by card at checkout",
       "A senior engineer reviews every design before it ships",
     ],
-    start: { dns: 1, server: 1, db: 1 },
-    palette: ["tls", "logs", "alerts", "backups", "server", "cache", "replica"],
+    palette: ["dns", "server", "db", "tls", "logs", "alerts", "backups", "cache", "replica"],
     spec: { rps: 50, dbPerRequest: 1, readShare: 0.9, sloPct: 98 },
     musts: ["tls", "logs", "alerts", "backups"],
-    budget: 130,
-    par: 100,
+    budget: 450,
+    par: 360,
     slots: [
       {
         id: "passwords",
@@ -398,5 +398,296 @@ export const chapter1: StoryDef[] = [
       },
     ],
     takeaway: "Cache what's read often, delete a cached item when it changes, and record what customers do for the business.",
+  },
+  {
+    number: 5,
+    chapter: 1,
+    title: "Holiday rush",
+    users: "3.5 million shoppers a day",
+    prompt: "Holiday traffic is up by half, and the database feels it most.",
+    brief: "Add servers and a read replica. Then make sure customers always see the order they just placed.",
+    teaches: "Read replicas, replication lag, read-your-writes",
+    facts: [
+      "About 9,000 requests a second at peak, half photos",
+      "Nine in ten queries are reads, and the cache answers 80% of them",
+      "Replicas run about a second behind the primary",
+    ],
+    palette: ["server", "replica", "shard", "cache"],
+    spec: { rps: 9000, staticShare: 0.5, dbPerRequest: 1, readShare: 0.9, cacheHit: 0.8, sloPct: 99 },
+    musts: [],
+    budget: 440,
+    par: 350,
+    carries: { primaryReadShare: 0.1 },
+    slots: [
+      {
+        id: "my-orders",
+        label: "My orders",
+        tier: "db",
+        question: "A customer places an order, then opens My orders. Where is that page read from?",
+        options: [
+          {
+            id: "any",
+            name: "Any replica",
+            icon: "📚",
+            cost: 0,
+            blurb: "Spread every read over the replicas",
+            why: "A replica runs a second behind, so the brand new order isn't there yet.",
+            mod: { flaw: "The new order was missing from My orders, so customers ordered again and paid twice." },
+          },
+          {
+            id: "primary",
+            name: "Always the primary",
+            icon: "🎯",
+            cost: 0,
+            blurb: "Every read goes to the primary, so it's always current",
+            why: "Always right, but every read lands on the primary again, and that's what the replica was for.",
+            mod: { primaryReadShare: 1 },
+          },
+          {
+            id: "recent",
+            name: "Primary after writes",
+            icon: "🧭",
+            cost: 0,
+            blurb: "Read from the primary for a minute after you write, then any replica",
+            correct: true,
+            why: "Customers see their own changes right away, and nearly all reads still go to replicas.",
+            mod: { primaryReadShare: 0.1 },
+          },
+        ],
+      },
+    ],
+    waves: [
+      {
+        title: "The rush",
+        brief: "9,000 requests a second. Count the servers you need, then the reads and writes the database gets.",
+        events: [],
+      },
+      {
+        title: "My orders",
+        brief: "At 4 seconds you ship a My orders page, and customers start checking it right after they buy.",
+        opens: ["my-orders"],
+        events: [{ at: 4, kind: "change", tags: ["feature"], errorRate: 0, label: "My orders is live." }],
+      },
+    ],
+    quiz: [
+      {
+        prompt: "The primary gets 1,260 queries a second and takes 1,000. Most are reads. What helps most?",
+        options: [{ text: "A read replica", correct: true }, { text: "A shard" }, { text: "A bigger app server" }],
+        why: "A replica takes reads off the primary. Shards are for when there are too many writes.",
+      },
+      {
+        prompt: "What is replication lag?",
+        options: [
+          { text: "How far a replica runs behind the primary", correct: true },
+          { text: "How long a query takes" },
+          { text: "How long a backup takes" },
+        ],
+        why: "Writes reach replicas a moment later, so a read right after a write can miss it.",
+      },
+      {
+        prompt: "How do you show a customer their own new order right away?",
+        options: [
+          { text: "Read from the primary just after they write", correct: true },
+          { text: "Add more replicas" },
+          { text: "Cache the order list for a day" },
+        ],
+        why: "That's read-your-writes: the writer reads from the primary briefly, everyone else from replicas.",
+      },
+    ],
+    takeaway: "Replicas take reads off the primary but run behind it. Read your own writes from the primary for a short time.",
+  },
+  {
+    number: 6,
+    chapter: 1,
+    title: "Order emails",
+    users: "3.5M shoppers a day, 6 engineers",
+    prompt: "Every order now sends a receipt email, and checkout waits for it.",
+    brief: "Customers shouldn't wait for an email. Move slow work off the request, and make it safe to retry.",
+    teaches: "Queues, background workers, retries and idempotency",
+    facts: [
+      "About 9,000 requests a second at peak, half photos",
+      "One in five page requests places an order that sends an email",
+      "Sending an email takes as long as serving a page",
+      "Your email provider goes down now and then",
+    ],
+    palette: ["queue", "worker", "server", "cache"],
+    spec: { rps: 9000, staticShare: 0.5, dbPerRequest: 1, readShare: 0.9, cacheHit: 0.8, jobShare: 0.2, jobCost: 1, maxLagS: 10, sloPct: 99 },
+    musts: [],
+    budget: 220,
+    par: 170,
+    slots: [
+      {
+        id: "retry",
+        label: "Failed jobs",
+        tier: "jobs",
+        question: "A worker crashes halfway through a job. What happens to it?",
+        options: [
+          {
+            id: "drop",
+            name: "It's gone",
+            icon: "🗑️",
+            cost: 0,
+            blurb: "Take the job off the queue as soon as a worker picks it up",
+            why: "A crash loses the job for good, and nobody knows which customers missed their receipt.",
+            mod: { flaw: "Thousands of receipts were lost in the outage, and nobody knows which customers missed one." },
+          },
+          {
+            id: "retry",
+            name: "Retry it",
+            icon: "🔁",
+            cost: 0,
+            blurb: "Put it back on the queue until it succeeds",
+            why: "A job that half finished runs again, so some customers get two receipts, or two refunds.",
+            mod: { flaw: "Retried jobs ran twice: customers got two receipts, and the refund job refunded twice." },
+          },
+          {
+            id: "idempotent",
+            name: "Retry, once only",
+            icon: "🔑",
+            cost: 0,
+            blurb: "Retry it, with a key so the same job never takes effect twice",
+            correct: true,
+            why: "An idempotency key lets a job run again safely: the second run sees the key and does nothing.",
+            mod: {},
+          },
+        ],
+      },
+    ],
+    waves: [
+      {
+        title: "Receipts",
+        brief: "900 orders a second each send an email while the customer waits.",
+        events: [],
+      },
+      {
+        title: "Email goes down",
+        brief: "At 10 seconds your email provider stops answering for 6 seconds.",
+        opens: ["retry"],
+        events: [{ at: 10, kind: "outage", target: "email", share: 0.2, until: 16, label: "The email provider is down!" }],
+      },
+    ],
+    quiz: [
+      {
+        prompt: "Why put receipt emails on a queue?",
+        options: [
+          { text: "So checkout doesn't wait, and emails survive an outage", correct: true },
+          { text: "So emails arrive faster" },
+          { text: "So the database does less" },
+        ],
+        why: "The customer gets their answer right away, and the job waits safely until a worker can send it.",
+      },
+      {
+        prompt: "Each worker sends 500 emails a second, and orders make 900 a second. How many workers?",
+        options: [{ text: "1" }, { text: "2", correct: true }, { text: "9" }],
+        why: "One worker falls 400 behind every second. Two can do 1,000 a second.",
+      },
+      {
+        prompt: "What does an idempotency key do?",
+        options: [
+          { text: "Makes a repeated job take effect only once", correct: true },
+          { text: "Encrypts the job" },
+          { text: "Makes the job run faster" },
+        ],
+        why: "Retries are safe when running a job twice has the same effect as running it once.",
+      },
+    ],
+    takeaway: "Move slow work to a queue with workers, retry failed jobs, and make every job safe to run twice.",
+  },
+  {
+    number: 7,
+    chapter: 1,
+    title: "The database dies",
+    users: "3.5M shoppers a day, 8 engineers",
+    prompt: "It's 3 AM and the database's disk just failed. Everything stops until it's back.",
+    brief: "Keep a standby ready to take over in seconds, and make sure it has every order.",
+    teaches: "Failover, standbys, synchronous replication, on-call",
+    facts: [
+      "About 9,000 requests a second at peak",
+      "Without a database, only photos load",
+      "A standby takes over in about 2 seconds",
+      "Disks, racks and whole data centers fail",
+    ],
+    palette: ["standby", "oncall", "replica", "backups", "server"],
+    spec: { rps: 9000, staticShare: 0.5, dbPerRequest: 1, readShare: 0.9, cacheHit: 0.8, jobShare: 0.2, jobCost: 1, maxLagS: 10, sloPct: 96 },
+    musts: ["oncall"],
+    budget: 190,
+    par: 150,
+    slots: [
+      {
+        id: "replication",
+        label: "Standby sync",
+        tier: "db",
+        question: "How do new writes reach the standby?",
+        options: [
+          {
+            id: "async",
+            name: "A moment later",
+            icon: "📨",
+            cost: 0,
+            blurb: "The primary confirms the write, then copies it over",
+            why: "If the primary dies in that moment, the standby never got the last writes.",
+            mod: { flaw: "The primary died before copying its last second of orders. Those customers paid but have no order." },
+          },
+          {
+            id: "same-rack",
+            name: "Sync, same rack",
+            icon: "🗄️",
+            cost: 0,
+            blurb: "Wait for a standby right next to the primary",
+            why: "One power cut or switch failure takes out both at once.",
+            mod: { flaw: "The power cut took out the whole rack: the primary and the standby next to it." },
+          },
+          {
+            id: "other-zone",
+            name: "Sync, other zone",
+            icon: "🏢",
+            cost: 0,
+            blurb: "Wait for a standby in a separate data center nearby",
+            correct: true,
+            why: "Every write lands in two buildings before it's confirmed, so losing one loses nothing.",
+            mod: {},
+          },
+        ],
+      },
+    ],
+    waves: [
+      {
+        title: "3 AM",
+        brief: "At 12 seconds the primary's disk fails. Someone has to be awake to fix what breaks next.",
+        events: [{ at: 12, kind: "kill", part: "db", label: "The primary database's disk failed!" }],
+      },
+      {
+        title: "Power cut",
+        brief: "A month later, at 10 seconds, a power cut takes out one rack of servers.",
+        opens: ["replication"],
+        events: [{ at: 10, kind: "kill", part: "db", label: "A power cut took out a rack!" }],
+      },
+    ],
+    quiz: [
+      {
+        prompt: "The primary dies. What keeps the site up?",
+        options: [{ text: "A standby that takes over", correct: true }, { text: "Last night's backup" }, { text: "A read replica's cache" }],
+        why: "Restoring a backup takes hours. A standby already has the data and takes over in seconds.",
+      },
+      {
+        prompt: "Why wait for the standby to confirm each write?",
+        options: [
+          { text: "So a failover loses no confirmed orders", correct: true },
+          { text: "So writes are faster" },
+          { text: "So the standby can take reads" },
+        ],
+        why: "Synchronous replication means a write is only done once two copies have it.",
+      },
+      {
+        prompt: "Why put the standby in a different data center?",
+        options: [
+          { text: "So one power cut or fire can't take out both", correct: true },
+          { text: "Because it's cheaper" },
+          { text: "So it's closer to customers" },
+        ],
+        why: "Things fail together when they share power, network or a building. Spread copies apart.",
+      },
+    ],
+    takeaway: "Keep a synchronous standby in another zone so failover takes seconds and loses nothing, and keep someone on call.",
   },
 ];

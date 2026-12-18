@@ -227,4 +227,105 @@ describe("GamePlayer", () => {
     render(<GamePlayer level={getLevel("4-1")!} />);
     expect(screen.queryByRole("heading", { name: "Level 4-1 is locked" })).toBeNull();
   });
+
+  describe("story mode canvas", () => {
+    const square = (n: number) => click(`Empty square ${n}`);
+    const node = (id: string) => fireEvent.click(screen.getByTestId(`node-${id}`));
+    const put = (part: string, n: number) => {
+      click(`Add ${part}`);
+      square(n);
+    };
+    const link = (from: string, to: string) => {
+      node(from);
+      node(to);
+      node(from);
+    };
+
+    it("starts on an empty canvas with only your customers, and cash from sales", () => {
+      render(<GamePlayer level={getLevel("story-1")!} />);
+      expect(screen.getByTestId("cash-note").textContent).toMatch(/This month.s sales: \$450\. That leaves \$450 to grow the system\./);
+      click("Start wave 1 ▶");
+      expect(screen.getByTestId("node-users")).toBeTruthy();
+      expect(screen.queryByTestId("node-dns")).toBeNull();
+      expect(screen.getByTestId("coins").textContent).toBe("$450");
+    });
+
+    it("places parts where you tap and draws the links you make", () => {
+      render(<GamePlayer level={getLevel("story-1")!} />);
+      click("Start wave 1 ▶");
+      put("DNS", 1);
+      expect(screen.getByTestId("node-dns")).toBeTruthy();
+      expect(screen.getByTestId("coins").textContent).toBe("$440");
+      node("users");
+      node("dns");
+      expect(screen.getByTestId("link-users>dns")).toBeTruthy();
+    });
+
+    it("pays a later level from sales, bills what's already running, and frees cash when you take a part off", () => {
+      window.localStorage.setItem(KEY, JSON.stringify({ version: 2, best: { "story-1": { best: 90, stars: 3 } }, runs: [] }));
+      render(<GamePlayer level={getLevel("story-2")!} />);
+      expect(screen.getByTestId("cash-note").textContent).toMatch(/sales: \$730\. Running what you've built costs \$360 a month\. That leaves \$370/);
+      click("Start wave 1 ▶");
+      expect(screen.getByTestId("coins").textContent).toBe("$370");
+      node("backups");
+      click("Take it off (saves $30 a month)");
+      expect(screen.queryByTestId("node-backups")).toBeNull();
+      expect(screen.getByTestId("coins").textContent).toBe("$400");
+    });
+
+    it("fails a run whose wiring leaves customers nowhere to go, and says why", () => {
+      render(<GamePlayer level={getLevel("story-1")!} />);
+      click("Start wave 1 ▶");
+      put("DNS", 1);
+      link("users", "dns");
+      click("Run wave 1 ▶");
+      playOut();
+      expect(screen.getByText(/no path from Users to an app server/)).toBeTruthy();
+    });
+
+    it("holds the first wave when you build and wire launch day yourself", () => {
+      render(<GamePlayer level={getLevel("story-1")!} />);
+      click("Start wave 1 ▶");
+      put("DNS", 1);
+      put("App server", 6);
+      put("Database", 22);
+      put("HTTPS certificate", 3);
+      put("Logging", 29);
+      put("Alerts", 31);
+      put("Backups", 26);
+      expect(screen.getByTestId("loose-note").textContent).toMatch(/Not wired yet/);
+      link("users", "dns");
+      link("users", "server");
+      link("server", "db");
+      link("tls", "server");
+      link("server", "logs");
+      link("logs", "alerts");
+      link("db", "backups");
+      expect(screen.queryByTestId("loose-note")).toBeNull();
+      click("Run wave 1 ▶");
+      playOut();
+      expect(screen.getByText("✅ Wave 1 held!")).toBeTruthy();
+    });
+
+    it("has the reviewer fail a part that's on the canvas but not wired", () => {
+      render(<GamePlayer level={getLevel("story-1")!} />);
+      click("Start wave 1 ▶");
+      put("DNS", 1);
+      put("App server", 6);
+      put("Database", 22);
+      put("HTTPS certificate", 3);
+      put("Logging", 29);
+      put("Alerts", 31);
+      put("Backups", 26);
+      link("users", "dns");
+      link("users", "server");
+      link("server", "db");
+      link("tls", "server");
+      link("server", "logs");
+      link("logs", "alerts");
+      click("Run wave 1 ▶");
+      playOut();
+      expect(screen.getAllByText(/Backups is on the canvas, but nothing sends it anything/).length).toBeGreaterThan(0);
+    });
+  });
 });

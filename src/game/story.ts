@@ -1,3 +1,4 @@
+import type { Wiring } from "./canvas";
 import type { Board, Frame, Gauge, Kit, Run, Slot, TierState } from "./types";
 import { RUN_SECONDS } from "./types";
 
@@ -145,16 +146,24 @@ function exposure(change: ChangeState, second: number): number {
   return Math.min(1, 0.05 + (age - 4) * 0.25);
 }
 
-/** Part names a reviewer would flag as missing, in board order. */
-export function missingMusts(kit: StoryKit, level: StoryLevelInput, board: Board): string[] {
-  return level.musts.filter((id) => (level.start[id] ?? 0) + (board.bought[id] ?? 0) <= 0).filter((id) => kit.parts[id]);
+/** Part names a reviewer would flag as missing, in board order. On a canvas, a part that isn't wired counts as missing. */
+export function missingMusts(kit: StoryKit, level: StoryLevelInput, board: Board, wiring?: Wiring): string[] {
+  const count = (id: string) => (wiring ? wiring.alive[id] : (level.start[id] ?? 0) + (board.bought[id] ?? 0)) ?? 0;
+  return level.musts.filter((id) => count(id) <= 0).filter((id) => kit.parts[id]);
 }
 
-/** Play a board through one wave, second by second. Pure. */
-export function runStory(kit: StoryKit, level: StoryLevelInput, board: Board, open: string[], events: StoryEvent[]): Run {
+/** What the reviewer says about a required part that's missing or not wired. */
+export function reviewNote(kit: StoryKit, id: string, wiring?: Wiring): string {
+  const loose = wiring?.loose[id];
+  if (loose) return `Reviewer: ${kit.parts[id].name} is on the canvas, but ${loose}`;
+  return `Reviewer: ${kit.review[id]}`;
+}
+
+/** Play a board through one wave, second by second. With a wiring, only wired parts work. Pure. */
+export function runStory(kit: StoryKit, level: StoryLevelInput, board: Board, open: string[], events: StoryEvent[], wiring?: Wiring): Run {
   const { spec } = level;
   const alive: Record<string, number> = {};
-  for (const id of Object.keys(kit.parts)) alive[id] = (level.start[id] ?? 0) + (board.bought[id] ?? 0);
+  for (const id of Object.keys(kit.parts)) alive[id] = wiring ? (wiring.alive[id] ?? 0) : (level.start[id] ?? 0) + (board.bought[id] ?? 0);
 
   const mod: StoryMod = {};
   const gates: { tags: string[]; stops?: string }[] = [];
@@ -189,7 +198,7 @@ export function runStory(kit: StoryKit, level: StoryLevelInput, board: Board, op
 
   const budget = ((100 - spec.sloPct) / 100) * RUN_SECONDS;
   const flawAt = mod.flaw ? Math.min(...events.map((event) => event.at), RUN_SECONDS) : RUN_SECONDS;
-  const missing = missingMusts(kit, level, board);
+  const missing = missingMusts(kit, level, board, wiring);
   const staticShare = spec.staticShare ?? 0;
   const dbPerRequest = mod.dbPerRequest ?? spec.dbPerRequest;
   const baseHit = mod.cacheHit ?? spec.cacheHit ?? 0;
@@ -470,6 +479,7 @@ export function runStory(kit: StoryKit, level: StoryLevelInput, board: Board, op
       }
     }
 
+    if (wiring?.broken) failed = demand;
     const failShare = demand === 0 ? 0 : Math.min(1, failed / demand);
     used += failShare;
 
@@ -485,7 +495,8 @@ export function runStory(kit: StoryKit, level: StoryLevelInput, board: Board, op
 
     let cause: string | undefined;
     if (failedAt === undefined) {
-      if (missing.length > 0) cause = `Reviewer: ${kit.review[missing[0]]}`;
+      if (wiring?.broken) cause = wiring.broken;
+      else if (missing.length > 0) cause = reviewNote(kit, missing[0], wiring);
       else if (mod.flaw && second >= flawAt) cause = mod.flaw;
       else if (breach && second >= breach.at) cause = breach.text;
       else if (used > budget + 1e-9) cause = notes[0] ?? "The error budget ran out.";
@@ -523,6 +534,7 @@ export function runStory(kit: StoryKit, level: StoryLevelInput, board: Board, op
       meters,
       health: Math.max(0, 1 - used / budget),
       failing: failShare,
+      served: Math.max(0, legit - Math.min(failed, legit)),
       event: labels.join(" ") || undefined,
       cause: failedAt === undefined ? (failShare > 0.001 ? notes[0] : undefined) : cause,
     });

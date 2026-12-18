@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import type { Term } from "@/content/glossary";
 import { cluesFor, levelTerms, partTerms, slotTerms } from "@/content/hints";
+import { storyLevels, storyTray } from "@/content/story";
 import { STORY_WORLD, isUnlocked, levelName, levels as allLevels } from "@/content/worlds";
 import type { GameLevel } from "@/game/level";
 import {
@@ -20,7 +21,29 @@ import {
   trayFor,
   type LevelScore,
 } from "@/game/play";
+import {
+  SLOT_HOST,
+  USERS,
+  boughtOn,
+  canLink,
+  canvasSpend,
+  carryOver,
+  cleanCanvas,
+  emptyCanvas,
+  ends,
+  hostingBill,
+  move,
+  place,
+  salesFor,
+  toggleLink,
+  unplace,
+  wire,
+  type Canvas,
+} from "@/game/canvas";
+import { storyKit } from "@/game/story-kit";
 import { RUN_SECONDS, type Board, type Frame, type Run, type Slot, type TierState } from "@/game/types";
+import { saveCanvas, saveSavings, useCarried } from "@/lib/canvas-store";
+import { CanvasBoard, canCount, wiringHint } from "./CanvasBoard";
 import { saveResult, useProgress } from "@/lib/progress";
 import { setSeniorMode, useSeniorMode } from "@/lib/senior";
 
@@ -53,6 +76,18 @@ const primary =
 const secondary = "rounded-xl border border-white/15 p-3 font-medium active:bg-white/10";
 const choice = "rounded-xl border p-3 text-left";
 const emptyBoard = (): Board => ({ bought: {}, choices: {} });
+
+/** A story level opens on the clean build of everything so far; the first one on an empty canvas. */
+function startCanvas(level: GameLevel): Canvas | undefined {
+  if (level.engine !== "story") return undefined;
+  if (level.number === 1) return emptyCanvas();
+  return { ...cleanCanvas(level.start), owned: { ...level.start } };
+}
+
+const boardFor = (level: GameLevel, canvas = startCanvas(level)): Board => ({ ...emptyBoard(), ...(canvas ? { canvas } : {}) });
+
+const compact = (value: number) =>
+  value >= 1e6 ? `${(value / 1e6).toFixed(1)}M` : value >= 1e4 ? `${Math.round(value / 1e3)}k` : Math.round(value).toLocaleString("en-US");
 
 function Stars({ count }: { count: number }) {
   return (
@@ -345,6 +380,108 @@ function SocketPicker({
   );
 }
 
+interface NodePanelProps {
+  id: string;
+  canvas: Canvas;
+  loose?: string;
+  left: number;
+  /** True when every part is billed monthly, so taking off a part you already had stops its bill. */
+  monthly: boolean;
+  moving: boolean;
+  slots: Slot[];
+  board: Board;
+  onMore: () => void;
+  onLess: () => void;
+  onMove: () => void;
+  onUnlink: (link: string) => void;
+  onPick: (slot: string) => void;
+  onExplain: (terms: Term[]) => void;
+  onClose: () => void;
+}
+
+/** What you can do with the part you tapped: add or take away copies, move it, see and cut its links. */
+function NodePanel({ id, canvas, loose, left, monthly, moving, slots, board, onMore, onLess, onMove, onUnlink, onPick, onExplain, onClose }: NodePanelProps) {
+  const kit = storyKit;
+  const users = id === USERS;
+  const part = kit.parts[id];
+  const count = canvas.counts[id] ?? 0;
+  const owned = canvas.owned[id] ?? 0;
+  // A part bought this month comes off for a refund. One you already had can come off only when you pay for it monthly.
+  const floor = monthly ? 0 : owned;
+  const offLabel = count > owned ? `Take it off ($${part?.cost} back)` : `Take it off (saves $${part?.cost} a month)`;
+  const name = (p: string) => (p === USERS ? "Users" : (kit.parts[p]?.name ?? p));
+  const links = canvas.links.filter((link) => ends(link).includes(id));
+  const explain = users ? [] : partTerms(part);
+  return (
+    <section aria-label={`${users ? "Users" : part.name} details`} className="pop flex flex-col gap-2 rounded-xl border border-sky-300/50 bg-sky-300/5 p-3">
+      <div className="flex items-start justify-between gap-2">
+        <p className="font-medium">
+          <span aria-hidden="true">{users ? "👥" : part.icon} </span>
+          {users ? "Users" : part.name}
+          {count > 1 ? ` ×${count}` : ""}
+        </p>
+        <button type="button" onClick={onClose} aria-label="Close details" className="rounded px-2 text-gray-400 active:bg-white/10">
+          ×
+        </button>
+      </div>
+      <p className="text-xs text-gray-300">{users ? "Your customers. Every request starts here." : part.blurb}</p>
+      {loose && <p className="text-sm text-amber-200">⚠️ Not wired: {loose}</p>}
+      <p className="text-xs text-sky-100">
+        🔗 Tap another part to link it{users ? "." : `. ${wiringHint(kit, id)}`}
+      </p>
+      {links.length > 0 && (
+        <ul className="flex flex-wrap gap-1" aria-label="Links">
+          {links.map((link) => {
+            const [from, to] = ends(link);
+            return (
+              <li key={link}>
+                <button type="button" onClick={() => onUnlink(link)} aria-label={`Unlink ${name(from)} from ${name(to)}`} className="rounded-lg bg-white/10 px-2 py-1 text-xs">
+                  {name(from)} → {name(to)} ×
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      {slots.map((slot) => {
+        const option = board.choices[slot.id] ? slot.options.find((o) => o.id === board.choices[slot.id]) : undefined;
+        return (
+          <button key={slot.id} type="button" onClick={() => onPick(slot.id)} className={`${secondary} text-left text-sm`}>
+            ⚙️ {slot.label}: {option ? option.name : "choose"}
+          </button>
+        );
+      })}
+      {!users && (
+        <div className="flex flex-wrap gap-2">
+          {canCount(id) && (
+            <>
+              <button type="button" onClick={onLess} disabled={count <= floor} aria-label={`One less ${part.name}`} className={`${secondary} px-4 disabled:opacity-40`}>
+                −
+              </button>
+              <button type="button" onClick={onMore} disabled={part.cost > left} aria-label={`One more ${part.name}`} className={`${secondary} px-4 disabled:opacity-40`}>
+                +
+              </button>
+            </>
+          )}
+          <button type="button" onClick={onMove} aria-pressed={moving} className={`${secondary} text-sm ${moving ? "border-sky-300" : ""}`}>
+            {moving ? "Tap an empty square" : "Move"}
+          </button>
+          {!canCount(id) && count > floor && (
+            <button type="button" onClick={onLess} className={`${secondary} text-sm`}>
+              {offLabel}
+            </button>
+          )}
+          {explain.length > 0 && (
+            <button type="button" onClick={() => onExplain(explain)} className="px-1 text-sm text-sky-200 underline underline-offset-2">
+              ⓘ What is it?
+            </button>
+          )}
+        </div>
+      )}
+    </section>
+  );
+}
+
 export interface NextLevel {
   id: string;
   title: string;
@@ -358,7 +495,11 @@ export function GamePlayer({ level, next }: { level: GameLevel; next?: NextLevel
   const senior = useSeniorMode();
   const [phase, setPhase] = useState<Phase>("intro");
   const [wave, setWave] = useState(0);
-  const [board, setBoard] = useState<Board>(emptyBoard);
+  const [board, setBoard] = useState<Board>(() => boardFor(level));
+  const [opening, setOpening] = useState<Canvas | undefined>(() => startCanvas(level));
+  const [selected, setSelected] = useState<string | null>(null);
+  const [placing, setPlacing] = useState<string | null>(null);
+  const [moving, setMoving] = useState(false);
   const [picking, setPicking] = useState<string | null>(null);
   const [runPhase, setRunPhase] = useState<RunPhase>("build");
   const [run, setRun] = useState<Run | null>(null);
@@ -373,6 +514,9 @@ export function GamePlayer({ level, next }: { level: GameLevel; next?: NextLevel
   const topRef = useRef<HTMLDivElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
 
+  const saved = useCarried(level.engine === "story" && level.number > 1 ? `story-${level.number - 1}` : null);
+  const savings = saved.savings;
+  const carried = saved.canvas !== null;
   const playback = usePlayback(run, (finished) => {
     setRunPhase(finished.passed ? "held" : "failed");
     if (!finished.passed) {
@@ -411,15 +555,28 @@ export function GamePlayer({ level, next }: { level: GameLevel; next?: NextLevel
   }
 
   const kit = kitFor(level);
+  const story = level.engine === "story";
+  const canvas = board.canvas;
+  const wiring = canvas ? wire(storyKit, canvas) : undefined;
+  const loose = wiring ? Object.keys(wiring.loose) : [];
   const terms = levelTerms(level);
   const levelClues = cluesFor(level);
   const spent = boardCost(level, board, wave);
-  const budget = budgetFor(level, senior);
-  const left = budget - spent;
+  // Story mode bills every part on the canvas each month and pays you the month's sales. Senior mode keeps a fixed budget.
+  const monthly = story && !senior && canvas !== undefined;
+  const sales = level.engine === "story" ? salesFor(storyKit, storyLevels, level.number - 1) : 0;
+  const bill = canvas ? hostingBill(storyKit, canvas.counts) : 0;
+  const running = canvas ? hostingBill(storyKit, (saved.canvas ?? opening ?? canvas).counts) : 0;
+  const budget = monthly ? sales + savings - running : budgetFor(level, senior);
+  const left = monthly ? sales + savings - bill - (spent - (canvas ? canvasSpend(storyKit, canvas) : 0)) : budget - spent;
   const missing = emptySockets(level, board, wave);
   const current = level.waves[wave];
   const editable = phase === "wave" && runPhase === "build";
   const pickingSlot = level.slots.find((slot) => slot.id === picking);
+  const openHere = level.slots.filter((slot) => openSlots(level, wave).includes(slot.id));
+  const settingsByPart: Record<string, Slot[]> = {};
+  for (const slot of openHere) (settingsByPart[SLOT_HOST[slot.id]] ??= []).push(slot);
+  const tray = story ? storyTray(level.number) : { parts: trayFor(level, wave), fresh: [] as string[] };
   const failedAt = run?.failedAt !== undefined ? `0:${String(run.failedAt).padStart(2, "0")}` : "";
   const quizRight = answers.filter((a, i) => a !== null && level.quiz[i].options[a].correct).length;
   const quizDone = answers.every((a) => a !== null);
@@ -427,6 +584,59 @@ export function GamePlayer({ level, next }: { level: GameLevel; next?: NextLevel
 
   function scrollTop() {
     topRef.current?.scrollIntoView?.({ behavior: "smooth", block: "start" });
+  }
+
+  /** Story mode picks up your own system from the level before, when this browser has it. */
+  function begin() {
+    if (saved.canvas) {
+      const canvas = carryOver(saved.canvas);
+      setOpening(canvas);
+      setBoard(boardFor(level, canvas));
+    }
+    setPhase("wave");
+  }
+
+  function edit(change: (canvas: Canvas) => Canvas) {
+    setBoard((b) => {
+      if (!b.canvas) return b;
+      const next = change(b.canvas);
+      return { ...b, canvas: next, bought: boughtOn(next) };
+    });
+  }
+
+  function tapTray(part: string) {
+    setMoving(false);
+    if ((canvas?.counts[part] ?? 0) > 0) {
+      if (canCount(part)) edit((c) => place(c, part));
+      setSelected(part);
+      setPlacing(null);
+    } else {
+      setSelected(null);
+      setPlacing((p) => (p === part ? null : part));
+    }
+  }
+
+  function tapCell(cell: number) {
+    if (placing) {
+      const part = placing;
+      edit((c) => place(c, part, cell));
+      setSelected(part);
+      setPlacing(null);
+    } else if (moving && selected) {
+      const part = selected;
+      edit((c) => move(c, part, cell));
+      setMoving(false);
+    }
+  }
+
+  function tapNode(id: string) {
+    if (editable && selected && selected !== id && (canLink(selected, id) || canLink(id, selected))) {
+      const [from, to] = canLink(selected, id) ? [selected, id] : [id, selected];
+      edit((c) => toggleLink(c, from, to));
+      return;
+    }
+    setMoving(false);
+    setSelected((s) => (s === id ? null : id));
   }
 
   function add(part: string) {
@@ -489,6 +699,10 @@ export function GamePlayer({ level, next }: { level: GameLevel; next?: NextLevel
     });
     setScore(final);
     saveResult(level.id, final, undefined, senior);
+    if (board.canvas) {
+      saveCanvas(level.id, carryOver(board.canvas));
+      if (!senior) saveSavings(level.id, left);
+    }
     setPhase("done");
     scrollTop();
   }
@@ -496,7 +710,10 @@ export function GamePlayer({ level, next }: { level: GameLevel; next?: NextLevel
   function restart() {
     setPhase("intro");
     setWave(0);
-    setBoard(emptyBoard());
+    setBoard(boardFor(level, opening));
+    setSelected(null);
+    setPlacing(null);
+    setMoving(false);
     setRun(null);
     setRunPhase("build");
     setTries(level.waves.map(() => 0));
@@ -543,10 +760,19 @@ export function GamePlayer({ level, next }: { level: GameLevel; next?: NextLevel
           </ul>
           {level.engine === "story" && (
             <p className="text-sm text-gray-300">
-              {level.number > 1 ? "Last level's build is already on the board. " : ""}
+              {level.number > 1
+                ? `${carried ? "Your system from the last level" : "The system so far"} is on the canvas. `
+                : "The canvas starts empty except for your customers. Place each part where you want it, then link them the way a request travels. "}
               {level.musts.length > 0
                 ? `A senior reviewer fails the design on the spot without: ${level.musts.map((id) => kit.parts[id]?.name ?? id).join(", ")}.`
                 : "A senior reviewer still checks every design before it ships."}
+            </p>
+          )}
+          {story && (
+            <p className="rounded-xl border border-amber-300/40 bg-amber-300/5 p-3 text-sm text-amber-100" data-testid="cash-note">
+              {senior
+                ? `💰 Senior mode: a fixed $${budget} to spend.`
+                : `💰 This month's sales: $${sales}.${running ? ` Running what you've built costs $${running} a month.` : ""}${savings > 0 ? ` You saved $${savings}.` : ""} That leaves $${budget} to grow the system.`}
             </p>
           )}
           <ul className="flex flex-wrap gap-2" aria-label="Goals">
@@ -569,7 +795,7 @@ export function GamePlayer({ level, next }: { level: GameLevel; next?: NextLevel
             </ul>
           </div>
           <p className="text-sm text-gray-400">
-            Survive {level.waves.length} waves by building on the board, then answer {Math.ceil(level.quiz.length * QUIZ_PASS)} of {level.quiz.length} questions to clear the level.
+            Survive {level.waves.length} waves by building on the {story ? "canvas" : "board"}, then answer {Math.ceil(level.quiz.length * QUIZ_PASS)} of {level.quiz.length} questions to clear the level.
             Par is ${level.par}, the leanest build that holds every wave. Three stars need a build close to par.
           </p>
           <button
@@ -585,7 +811,7 @@ export function GamePlayer({ level, next }: { level: GameLevel; next?: NextLevel
             </span>
             <span className="font-mono text-xs">{senior ? "On" : "Off"}</span>
           </button>
-          <button type="button" className={primary} onClick={() => setPhase("wave")}>
+          <button type="button" className={primary} onClick={begin}>
             Start wave 1 ▶
           </button>
         </section>
@@ -612,7 +838,7 @@ export function GamePlayer({ level, next }: { level: GameLevel; next?: NextLevel
 
           <section aria-label="Status" className="grid grid-cols-4 gap-2 text-center">
             <div className={`rounded-lg p-2 ${left < 0 ? "bg-red-400/15" : "bg-white/5"}`}>
-              <p className="font-mono text-[11px] uppercase text-gray-400">Coins</p>
+              <p className="font-mono text-[11px] uppercase text-gray-400">{story ? "Cash" : "Coins"}</p>
               <p className="font-mono text-sm" data-testid="coins">
                 ${left}
               </p>
@@ -623,7 +849,12 @@ export function GamePlayer({ level, next }: { level: GameLevel; next?: NextLevel
                 0:{String(frame?.second ?? 0).padStart(2, "0")}
               </p>
             </div>
-            {(frame?.gauges ?? [{ label: "Goal", value: goalsOf(level)[0] }, { label: "", value: "" }]).slice(0, 2).map((gauge, i) => (
+            {(frame
+              ? story && run
+                ? [frame.gauges[0], { label: "Served", value: compact(run.frames.slice(0, frame.second + 1).reduce((sum, f) => sum + (f.served ?? 0), 0)) }]
+                : frame.gauges
+              : [{ label: "Goal", value: goalsOf(level)[0] }, { label: "", value: "" }]
+            ).slice(0, 2).map((gauge, i) => (
               <div key={`${gauge.label}-${i}`} className={`rounded-lg p-2 ${gauge.bad ? "bg-red-400/15" : "bg-white/5"}`}>
                 <p className="font-mono text-[11px] uppercase text-gray-400">{gauge.label}</p>
                 <p className="truncate font-mono text-sm">{gauge.value}</p>
@@ -648,6 +879,97 @@ export function GamePlayer({ level, next }: { level: GameLevel; next?: NextLevel
           )}
           {frame?.cause && runPhase === "running" && !senior && <p className="text-center text-sm text-red-200">{frame.cause}</p>}
 
+          {canvas && wiring ? (
+            <>
+              <CanvasBoard
+                kit={kit}
+                canvas={canvas}
+                wiring={wiring}
+                editable={editable}
+                running={runPhase === "running"}
+                state={frame?.state}
+                alive={frame?.alive}
+                selected={selected}
+                placing={placing}
+                moving={moving}
+                settings={settingsByPart}
+                unset={new Set(missing)}
+                onCell={tapCell}
+                onNode={tapNode}
+              />
+              {(frame?.meters ?? lastFrame?.meters) && (
+                <section aria-label="Live numbers" className="flex flex-col gap-1 rounded-xl border border-white/10 bg-white/5 p-3">
+                  {kit.tiers
+                    .filter((tier) => (frame?.meters ?? lastFrame?.meters)?.[tier.id])
+                    .map((tier) => (
+                      <p key={tier.id} data-testid={`meter-${tier.id}`} className={`font-mono text-[11px] ${frame ? "text-gray-100" : "text-gray-400"}`}>
+                        <span className="text-gray-400">{frame ? "" : "Last run, "}{tier.label}: </span>
+                        {(frame?.meters ?? lastFrame?.meters)?.[tier.id]}
+                      </p>
+                    ))}
+                </section>
+              )}
+              {editable && placing && (
+                <p className="rounded-xl border border-sky-300/50 bg-sky-300/5 p-3 text-sm text-sky-100" role="status">
+                  Tap an empty square for the {kit.parts[placing].name.toLowerCase()}.{" "}
+                  <button type="button" onClick={() => setPlacing(null)} className="underline underline-offset-2">
+                    Cancel
+                  </button>
+                </p>
+              )}
+              {editable && selected && !placing && (
+                <NodePanel
+                  id={selected}
+                  canvas={canvas}
+                  loose={wiring.loose[selected]}
+                  left={left}
+                  monthly={monthly}
+                  moving={moving}
+                  slots={settingsByPart[selected] ?? []}
+                  board={board}
+                  onMore={() => edit((c) => place(c, selected))}
+                  onLess={() => {
+                    if ((canvas.counts[selected] ?? 0) <= 1) setSelected(null);
+                    edit((c) => unplace(c, selected));
+                  }}
+                  onMove={() => setMoving((m) => !m)}
+                  onUnlink={(link) => edit((c) => toggleLink(c, ...ends(link)))}
+                  onPick={(slot) => setPicking((p) => (p === slot ? null : slot))}
+                  onExplain={setSheet}
+                  onClose={() => {
+                    setSelected(null);
+                    setMoving(false);
+                  }}
+                />
+              )}
+              {editable && openHere.length > 0 && (
+                <section aria-label="Design decisions" className="flex flex-col gap-2">
+                  <h2 className="text-sm font-medium uppercase tracking-widest text-gray-400">Decisions</h2>
+                  <div className="flex flex-wrap gap-2">
+                    {openHere.map((slot) => {
+                      const option = chosenOption(level, board, slot.id);
+                      const host = kit.parts[SLOT_HOST[slot.id]];
+                      return (
+                        <button
+                          key={slot.id}
+                          type="button"
+                          onClick={() => setPicking((p) => (p === slot.id ? null : slot.id))}
+                          aria-label={`${slot.label} socket`}
+                          aria-expanded={picking === slot.id}
+                          className={`flex items-center gap-1 rounded-lg border px-2 py-1 text-sm ${
+                            option ? "border-sky-300/60 bg-sky-300/10" : "socket border-dashed border-amber-300 text-amber-200"
+                          }`}
+                        >
+                          <span aria-hidden="true">{option ? option.icon : (host?.icon ?? "⚙️")}</span>
+                          {option ? `${slot.label}: ${option.name}` : `${slot.label}: choose`}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </section>
+              )}
+            </>
+          ) : (
           <BoardView
             level={level}
             board={board}
@@ -661,6 +983,7 @@ export function GamePlayer({ level, next }: { level: GameLevel; next?: NextLevel
             onRemove={remove}
             onPick={(slot) => setPicking((p) => (p === slot ? null : slot))}
           />
+          )}
 
           {editable && pickingSlot && (
             <SocketPicker
@@ -677,27 +1000,33 @@ export function GamePlayer({ level, next }: { level: GameLevel; next?: NextLevel
           {editable && (
             <>
               <section aria-label="Parts" className="flex flex-col gap-2">
-                <h2 className="text-sm font-medium uppercase tracking-widest text-gray-400">Tap to place</h2>
+                <h2 className="text-sm font-medium uppercase tracking-widest text-gray-400">{story ? "Parts: tap one, then an empty square" : "Tap to place"}</h2>
                 <div className="grid grid-cols-2 gap-2">
-                  {trayFor(level, wave).map((id) => {
+                  {tray.parts.map((id) => {
                     const part = kit.parts[id];
                     const explain = partTerms(part);
+                    const onIt = (canvas?.counts[id] ?? 0) > 0;
+                    const full = story && onIt && !canCount(id);
                     return (
                       <div key={id} className="flex flex-col">
                         <button
                           type="button"
-                          disabled={part.cost > left}
-                          onClick={() => add(id)}
-                          aria-label={`Add ${part.name}`}
-                          className="flex flex-col rounded-xl border border-white/15 bg-white/5 p-3 text-left active:bg-white/15 disabled:opacity-40"
+                          disabled={full || part.cost > left}
+                          onClick={() => (story ? tapTray(id) : add(id))}
+                          aria-label={story && onIt ? (full ? `${part.name} is on the canvas` : `Add another ${part.name}`) : `Add ${part.name}`}
+                          aria-pressed={story ? placing === id : undefined}
+                          className={`flex flex-col rounded-xl border p-3 text-left active:bg-white/15 disabled:opacity-40 ${
+                            placing === id ? "border-sky-300 bg-sky-300/15" : "border-white/15 bg-white/5"
+                          }`}
                         >
                           <span className="flex justify-between gap-2">
                             <span className="font-medium">
                               <span aria-hidden="true">{part.icon} </span>
                               {part.name}
                             </span>
-                            <span className="font-mono text-sm text-amber-200">${part.cost}</span>
+                            <span className="font-mono text-sm text-amber-200">{full ? "placed" : `$${part.cost}`}</span>
                           </span>
+                          {tray.fresh.includes(id) && <span className="mt-1 self-start rounded bg-amber-300 px-1 text-[10px] font-semibold text-gray-950">NEW</span>}
                           <span className="mt-1 text-xs text-gray-400">{part.blurb}</span>
                         </button>
                         {explain.length > 0 && (
@@ -730,6 +1059,11 @@ export function GamePlayer({ level, next }: { level: GameLevel; next?: NextLevel
                   )}
                 </section>
               )}
+              {loose.length > 0 && (
+                <p className="rounded-xl border border-amber-300/50 bg-amber-300/5 p-3 text-sm text-amber-100" data-testid="loose-note">
+                  ⚠️ Not wired yet, so {loose.length > 1 ? "they" : "it"} won&apos;t do anything: {loose.map((id) => kit.parts[id].name).join(", ")}. Tap a part to see why.
+                </p>
+              )}
               <button type="button" className={primary} disabled={missing.length > 0} onClick={startRun}>
                 {missing.length > 0
                   ? `Fill the ${lowerFirst(level.slots.find((s) => s.id === missing[0])?.label ?? "")} socket first`
@@ -746,6 +1080,15 @@ export function GamePlayer({ level, next }: { level: GameLevel; next?: NextLevel
                   <p className="text-gray-100">Senior mode: no hints. The numbers on each tier show where it broke.</p>
                 ) : (
                   <p className="text-gray-100">{run?.cause}</p>
+                )}
+                {!senior && loose.length > 0 && (
+                  <ul className="flex flex-col gap-1 text-sm text-amber-100" aria-label="Not wired">
+                    {loose.map((id) => (
+                      <li key={id}>
+                        ⚠️ {kit.parts[id].name} did nothing: {wiring?.loose[id]}
+                      </li>
+                    ))}
+                  </ul>
                 )}
                 {!senior && heldChoices.map(({ slot, option }) => (
                   <p key={slot!.id} className="text-sm text-gray-300">
@@ -859,6 +1202,11 @@ export function GamePlayer({ level, next }: { level: GameLevel; next?: NextLevel
             <span className="font-mono text-xs uppercase tracking-widest text-gray-400">Remember </span>
             {level.takeaway}
           </p>
+          {monthly && (
+            <p className="text-sm text-emerald-200" data-testid="kept">
+              💰 You kept ${Math.max(0, left)}. It carries into next month, when sales grow again.
+            </p>
+          )}
           {next ? (
             <Link href={`/play/${next.id}`} className={primary}>
               {next.world === level.world

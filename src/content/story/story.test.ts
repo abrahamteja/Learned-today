@@ -12,17 +12,26 @@ const right = (level: StoryLevel): Board => ({
 });
 
 describe("story mode", () => {
-  it("has 20 levels in 5 chapters of 4, ending in a boss", () => {
+  it("has 20 levels: a fast foundations chapter, then deep dives, ending in a boss", () => {
     expect(storyLevels.map((l) => l.number)).toEqual(Array.from({ length: 20 }, (_, i) => i + 1));
     expect(chapters.map((c) => c.number)).toEqual([1, 2, 3, 4, 5]);
-    for (const chapter of chapters) expect(storyLevels.filter((l) => l.chapter === chapter.number)).toHaveLength(4);
+    expect(chapters.map((c) => storyLevels.filter((l) => l.chapter === c.number).length)).toEqual([7, 4, 2, 3, 4]);
+    // Chapters run in order: no level of a later chapter comes before an earlier one's.
+    expect(storyLevels.map((l) => l.chapter)).toEqual([...storyLevels.map((l) => l.chapter)].sort((a, b) => a - b));
     expect(storyLevels.at(-1)?.boss).toBe(true);
     expect(storyLevels.filter((l) => l.boss)).toHaveLength(1);
   });
 
-  it("starts as a monolith and ends as many services", () => {
+  it("covers the foundations in the first chapter: DNS, servers, load balancer, CDN, cache, replicas, queue, failover", () => {
+    const first = storyLevels.filter((l) => l.chapter === 1);
+    const built = new Set(first.flatMap((l) => Object.keys(parBuilds[l.id])));
+    for (const id of ["dns", "server", "db", "lb", "cdn", "cache", "replica", "queue", "worker", "standby"]) expect(built, id).toContain(id);
+  });
+
+  it("starts on an empty canvas as a monolith and ends as many services", () => {
     const first = storyLevels[0];
-    expect(first.start).toEqual({ dns: 1, server: 1, db: 1 });
+    expect(first.start).toEqual({});
+    expect(parBuilds[first.id]).toMatchObject({ dns: 1, server: 1, db: 1 });
     expect(first.spec.services ?? []).toHaveLength(0);
     const last = storyLevels.at(-1)!;
     expect(last.spec.services?.length ?? 0).toBeGreaterThanOrEqual(2);
@@ -63,7 +72,8 @@ describe("story mode", () => {
   }
 
   it("keeps a design choice made on an earlier level", () => {
-    const canary = storyLevels.find((l) => l.number === 10)!;
+    const deploys = storyLevels.find((l) => l.title === "Fifty deploys a day")!;
+    const canary = storyLevels.find((l) => l.number === deploys.number + 1)!;
     expect(canary.spec.carried?.rollout).toBe("canary");
   });
 });

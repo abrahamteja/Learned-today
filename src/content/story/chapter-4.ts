@@ -1,31 +1,14 @@
 import type { StoryDef } from "./build";
+import { PEAK } from "./traffic";
 
-// Chapter 4, Microservices: many services calling each other, and every new way that can fail.
-
-const SERVICES = [
-  { part: "pay", share: 0.1 },
-  { part: "orders", share: 0.1 },
-];
-const BASE = {
-  rps: 12000,
-  staticShare: 0.5,
-  abuseShare: 0.25,
-  dbPerRequest: 1,
-  readShare: 0.9,
-  cacheHit: 0.8,
-  jobShare: 0.2,
-  jobCost: 1,
-  maxLagS: 10,
-  services: SERVICES,
-  sloPct: 99,
-};
+// Chapter 4, Microservices: many services calling each other, events instead of calls, and a database for each.
 
 export const chapter4: StoryDef[] = [
   {
-    number: 13,
+    number: 14,
     chapter: 4,
     title: "Payments slows down",
-    users: "3.5M shoppers a day, 40 engineers",
+    users: "3.5M shoppers a day, 60 engineers",
     prompt: "Rootcart runs six services now. Tonight the card processor answers in 30 seconds instead of 1.",
     brief: "One slow service can freeze every other one waiting on it. Find it fast and stop the spread.",
     teaches: "Cascading failures, timeouts, circuit breakers, tracing",
@@ -36,7 +19,7 @@ export const chapter4: StoryDef[] = [
       "A server waiting on a call can't take new requests",
     ],
     palette: ["tracing", "server", "pay", "cache"],
-    spec: BASE,
+    spec: PEAK,
     musts: ["tracing"],
     budget: 70,
     par: 50,
@@ -120,10 +103,10 @@ export const chapter4: StoryDef[] = [
     takeaway: "Put a timeout on every call, add circuit breakers and fallbacks, and trace requests so you can find the slow service.",
   },
   {
-    number: 14,
+    number: 15,
     chapter: 4,
     title: "One order, five things",
-    users: "3.5M shoppers a day, 50 engineers",
+    users: "3.5M shoppers a day, 80 engineers",
     prompt: "Placing an order now updates stock, loyalty points, email and analytics, one call after another.",
     brief: "If any of them is down, the order fails. Let orders announce what happened and let others catch up.",
     teaches: "Event-driven design, event buses, decoupling",
@@ -135,7 +118,7 @@ export const chapter4: StoryDef[] = [
       "Orders moves out of the monolith into its own service",
     ],
     palette: ["orders", "bus", "worker", "server", "queue"],
-    spec: BASE,
+    spec: PEAK,
     musts: [],
     budget: 250,
     par: 200,
@@ -219,10 +202,10 @@ export const chapter4: StoryDef[] = [
     takeaway: "When others only need to know something happened, publish an event instead of calling them, so their outages aren't yours.",
   },
   {
-    number: 15,
+    number: 16,
     chapter: 4,
     title: "Everyone shares one database",
-    users: "3.5M shoppers a day, 60 engineers",
+    users: "3.5M shoppers a day, 100 engineers",
     prompt: "Six services still share one database, so one team's change can break every other team.",
     brief: "Give each service its own data, then keep an order right when it spans two services.",
     teaches: "Database per service, migrations, sagas",
@@ -233,7 +216,7 @@ export const chapter4: StoryDef[] = [
       "An order takes stock from inventory and money from payments",
     ],
     palette: ["svcdb", "shard", "replica"],
-    spec: BASE,
+    spec: PEAK,
     musts: [],
     budget: 130,
     par: 100,
@@ -318,110 +301,5 @@ export const chapter4: StoryDef[] = [
       },
     ],
     takeaway: "Give each service its own database, and keep work that spans services right with sagas, not shared locks.",
-  },
-  {
-    number: 16,
-    chapter: 4,
-    title: "Trust nothing inside",
-    users: "3.5M shoppers a day, 80 engineers",
-    prompt: "The ML team launched a recommendations service. It runs an old library with a known hole.",
-    brief: "Inside your network, any service can call any other, in plain text. Make each call prove who it is.",
-    teaches: "Zero trust, service meshes, mTLS, least privilege",
-    facts: [
-      "About 12,000 requests a second at peak",
-      "Services call each other in plain text inside the network",
-      "Recommendations has no reason to call payments",
-      "Shared API keys are copied into every service",
-    ],
-    palette: ["mesh", "secrets", "waf", "gateway"],
-    spec: BASE,
-    musts: ["mesh"],
-    budget: 100,
-    par: 80,
-    slots: [
-      {
-        id: "who",
-        label: "Who calls payments",
-        tier: "secure",
-        question: "Which callers may the payments service accept?",
-        options: [
-          {
-            id: "anyone",
-            name: "Anyone inside",
-            icon: "🏠",
-            cost: 0,
-            blurb: "Anything inside the private network is trusted",
-            why: "Once an attacker is inside anything, they're trusted everywhere.",
-            mod: { flaw: "The attacker was inside the network, so payments trusted them and paid out refunds." },
-          },
-          {
-            id: "key",
-            name: "Shared API key",
-            icon: "🔑",
-            cost: 0,
-            blurb: "Any caller with the shared internal key",
-            why: "The key is in every service, including the one the attacker broke into.",
-            mod: { flaw: "The shared key was in the recommendations service too, so the attacker had it." },
-          },
-          {
-            id: "identity",
-            name: "Only orders, by mTLS",
-            icon: "🪪",
-            cost: 0,
-            blurb: "Only the orders service, proven by its mTLS certificate",
-            correct: true,
-            why: "Each service proves who it is on every call, and payments only answers the one that needs it.",
-            mod: { gate: ["lateral"], stops: "Payments refused the call: recommendations isn't on its list.", needs: "mesh" },
-          },
-        ],
-      },
-    ],
-    waves: [
-      {
-        title: "Someone is listening",
-        brief: "At 10 seconds a compromised machine starts reading traffic between services.",
-        events: [
-          { at: 10, kind: "attack", tags: ["plain-traffic"], breach: "The sniffer read card tokens and logins passing between services.", label: "Someone is reading traffic inside the network!" },
-        ],
-      },
-      {
-        title: "The old library",
-        brief: "At 10 seconds an attacker breaks into recommendations through its old library and calls payments.",
-        opens: ["who"],
-        events: [
-          { at: 10, kind: "attack", tags: ["lateral"], breach: "From recommendations, the attacker called payments and issued refunds to themselves.", label: "An attacker broke into recommendations!" },
-        ],
-      },
-    ],
-    quiz: [
-      {
-        prompt: "What is zero trust?",
-        options: [
-          { text: "Every call proves who it is, even inside the network", correct: true },
-          { text: "Nobody can log in" },
-          { text: "A firewall at the edge" },
-        ],
-        why: "Being inside the network proves nothing. Each request is checked on its own.",
-      },
-      {
-        prompt: "What does mTLS add over plain TLS?",
-        options: [
-          { text: "Both sides prove who they are with certificates", correct: true },
-          { text: "Faster connections" },
-          { text: "Compression" },
-        ],
-        why: "In mutual TLS the caller shows a certificate too, so the service knows exactly who's calling.",
-      },
-      {
-        prompt: "Recommendations never needs payments. What should it be allowed to call?",
-        options: [
-          { text: "Only what it needs", correct: true },
-          { text: "Everything, to be safe" },
-          { text: "Everything except the database" },
-        ],
-        why: "That's least privilege: a broken-into service can only reach what it was allowed to.",
-      },
-    ],
-    takeaway: "Inside the network, trust nothing: encrypt every call with mTLS and let each service call only what it needs.",
   },
 ];

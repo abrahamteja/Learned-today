@@ -37,6 +37,18 @@ body {
   animation: flow 0.6s linear infinite;
 }
 
+/* Traffic running along a link on the story canvas. */
+@keyframes dash {
+  to {
+    stroke-dashoffset: -16;
+  }
+}
+
+.flow-line {
+  stroke-dasharray: 8 8;
+  animation: dash 0.5s linear infinite;
+}
+
 @keyframes shake {
   0%,
   100% {
@@ -86,6 +98,7 @@ body {
 
 @media (prefers-reduced-motion: reduce) {
   .flow-dot,
+  .flow-line,
   .shake,
   .socket,
   .pop {
