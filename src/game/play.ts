@@ -2,7 +2,7 @@ import { explainCause, simulate } from "@/sim/engine";
 import { PARTS, PART_KINDS, TIERS, TIER_LABEL, emptyBuild, type Build } from "@/sim/parts";
 import { runFlow } from "./flow";
 import { flowKits } from "./kits";
-import { canvasSpend, cleanCanvas, wire } from "./canvas";
+import { canvasSpend, cleanCanvas, wire, wireBoard } from "./canvas";
 import { runStory } from "./story";
 import { storyKit } from "./story-kit";
 import type { GameLevel } from "./level";
@@ -58,10 +58,11 @@ const pct = (value: number) => `${Math.round(value * 1000) / 10}%`;
 export function runWave(level: GameLevel, board: Board, wave: number): Run {
   const open = openSlots(level, wave);
   if (level.engine === "story") {
-    // Without a canvas, the parts count as a senior engineer would wire them.
+    // On the board, a part works only where you put it in the flow. Without a board, the parts count
+    // as the start plus what was bought, each in its usual place.
     const counts: Record<string, number> = { ...level.start };
     for (const [id, n] of Object.entries(board.bought)) counts[id] = (counts[id] ?? 0) + n;
-    const wiring = wire(storyKit, board.canvas ?? cleanCanvas(counts));
+    const wiring = board.canvas ? wireBoard(storyKit, board.canvas) : wire(storyKit, cleanCanvas(counts), true);
     return runStory(storyKit, level, board, open, level.waves[wave].events, wiring);
   }
   if (level.engine === "flow") {

@@ -5,7 +5,7 @@ import type { GameLevel } from "@/game/level";
 
 const steps = [
   { title: "Read the problem", body: "See what changed, what's at stake and this month's cash from sales." },
-  { title: "Build on the canvas", body: "Place parts and link them. Only what's linked from your users gets any traffic." },
+  { title: "Build the flow", body: "Start empty. Put each part where it goes, from the edge to the database. It only works in the right place." },
   { title: "Survive the waves", body: "Traffic, attackers, crashes and bad deploys hit your system. Watch it hold or break." },
   { title: "Pass the review", body: "Forget security, logs or alerts and the reviewer fails you. Then three quick questions." },
 ];
@@ -40,7 +40,7 @@ export default function Home() {
         <p className="font-mono text-xs uppercase tracking-widest text-emerald-400">System design, played</p>
         <h1 className="text-3xl font-semibold">Learned Today</h1>
         <p className="text-base text-gray-300">
-          Run the tech for Rootcart, a plant shop, from an empty canvas on launch day to 200 engineers running many services. Every level sales grow, your hosting bill grows with them, and your design has to keep up.
+          Run the tech for Rootcart, a plant shop, from an empty board on launch day to 200 engineers running many services. Every level sales grow, your hosting bill grows with them, and your design has to keep up.
         </p>
       </header>
 

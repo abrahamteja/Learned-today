@@ -155,7 +155,7 @@ export function missingMusts(kit: StoryKit, level: StoryLevelInput, board: Board
 /** What the reviewer says about a required part that's missing or not wired. */
 export function reviewNote(kit: StoryKit, id: string, wiring?: Wiring): string {
   const loose = wiring?.loose[id];
-  if (loose) return `Reviewer: ${kit.parts[id].name} is on the canvas, but ${loose}`;
+  if (loose) return `Reviewer: ${kit.parts[id].name} is on the board, but ${loose}`;
   return `Reviewer: ${kit.review[id]}`;
 }
 

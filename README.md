@@ -4,14 +4,14 @@
 
 ![A level on the board: a bot flood overloads two servers, and the run goes down at 0:05](docs/board.svg)
 
-System design, played. In **story mode** you run the tech for Rootcart, a houseplant shop, across 20 levels: it opens on an empty canvas with only your customers on it, and by the last level it's many services handling production traffic. Each level starts from the system you finished the last one with, the way a real system grows.
+System design, played. In **story mode** you run the tech for Rootcart, a houseplant shop, across 20 levels: it opens on an empty board, and by the last level it's many services handling production traffic. Each level starts from the system you finished the last one with, the way a real system grows.
 
-In story mode you build on a canvas: place each part on a square, link it to the parts it talks to, and run traffic through what you wired. In the practice worlds you build on a board: drop parts into their tier, plug a design choice into a socket, and watch traffic flow through it. Every tier shows its live load against its capacity, so you size the build from the numbers instead of guessing. Waves of events hit your build, and a weak design actually falls over. A short quiz at the end locks in what you learned.
+You build on a board that shows the request flow, from your users down to the database. In story mode you pick where each part goes in that flow yourself; in the practice worlds each part drops into its tier. You plug design choices into sockets and watch traffic flow through it. Every tier shows its live load against its capacity, so you size the build from the numbers instead of guessing. Waves of events hit your build, and a weak design actually falls over. A short quiz at the end locks in what you learned.
 
 ## How a level works
 
 1. **Read the problem:** the prompt, the requirements, the traffic mix, the goals (such as "p95 under 200 ms" or "99.9% of events arrive"), your budget in coins and the level's par: what the leanest build that holds costs.
-2. **Build:** in story mode, tap a part, then an empty square, then link it by tapping it and the part it talks to. In the practice worlds, tap parts from the tray into their tier: DNS failover, CDNs, L4 load balancers or reverse proxies, servers, connection poolers, caches, read replicas, shards, queues, staging, alerts, Kafka, warehouses and more. The tray also offers parts the level doesn't need. Some tiers have a socket where you plug in a design choice, like the database type, the partition key, which network zone gets a public address or where TLS ends. The budget is par plus about 25%, so guessing runs out of money.
+2. **Build:** in story mode, tap a part, then the place in the flow where it goes. In the practice worlds, tap parts from the tray into their tier: DNS failover, CDNs, L4 load balancers or reverse proxies, servers, connection poolers, caches, read replicas, shards, queues, staging, alerts, Kafka, warehouses and more. The tray also offers parts the level doesn't need. Some tiers have a socket where you plug in a design choice, like the database type, the partition key, which network zone gets a public address or where TLS ends. The budget is par plus about 25%, so guessing runs out of money.
 3. **Survive the waves:** each level has two or three waves of 30 simulated seconds, such as launch day, a traffic spike, a cache restart, a load balancer dying, a bad deploy or a port scan. Dots flow through the board, each tier shows its numbers ("4,600 / 5,000 req/s · 250 / 300 conns"), and if the build goes down you see when and why ("💥 Down at 0:12", with the cause and why your choice broke). Fix it and run the wave again; the board keeps the numbers from the second it broke.
 4. **Pass the quiz:** three questions on the level's ideas. You need two right to clear the level, and you can retake it.
 
@@ -21,7 +21,7 @@ You don't need to know the words going in. Each level lists the terms it uses, e
 
 ## Story mode
 
-Level 1 is an empty canvas: just your customers. You place DNS, a server and a database yourself and link them, Users → DNS → app server → database, before anything can be served. Traffic only reaches what's linked. A part that's on the canvas but not wired does nothing, a broken path fails the run at 0:00 with the reason ("There's no path from Users to an app server"), and the reviewer fails a must-have part that's placed but not linked ("Logging is on the canvas, but App server isn't linked to it").
+Nothing is built for you. Level 1 is an empty board, and you put each part into the flow yourself: the edge where customers arrive, the front door, the services, the cache, the database, background jobs, or the operations row that watches it all. Any part can go anywhere, but it only works where it belongs, and only once what it depends on is there: a load balancer needs servers behind it, a replica needs a database to copy. A part in the wrong place does nothing and says why ("it does nothing in Cache. It belongs in Operations or Services"), and the reviewer fails a must-have part that isn't working. From level 2 on, your own system from the last level carries over.
 
 Money works like a real company's. Each month (level) Rootcart's sales come in, and every part you're running is billed again. Sales grow every month, so a system that grows sensibly can afford to scale; an overbuilt one eats its own budget. What you don't spend carries into next month, and you can take a part off to stop its bill.
 
@@ -113,7 +113,7 @@ npm run build
 - [x] World 6: Security
 - [x] Harder: real infrastructure parts, live numbers on every tier, par and lean-build stars, Senior mode
 - [x] Story mode: one company over 20 levels, from a monolith to many services, with security, logs and data from level 1
-- [x] Story mode on an open canvas: place and wire every part yourself, with monthly sales and a hosting bill
+- [x] Story mode built from an empty board: place every part in the flow yourself, with monthly sales and a hosting bill
 - [ ] More deep levels on data and security
 
 ## License

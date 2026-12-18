@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { homeRow, rowLabel } from "@/game/canvas";
 import { kitFor } from "@/game/play";
 import { glossary, getTerm, termsIn } from "./glossary";
 import { cluesFor, levelTerms, partTerms, slotTerms } from "./hints";
@@ -42,7 +43,9 @@ describe("hints", () => {
         const kit = kitFor(level);
         for (const [id, count] of Object.entries(parBuilds[level.id])) {
           expect(second).toContain(`${kit.parts[id].name} ×${count}`);
-          expect(first).toContain(kit.tiers.find((t) => t.id === kit.parts[id].tier)!.label);
+          // Story clues name the part of the flow where each part goes; the practice worlds name their tiers.
+          const where = level.engine === "story" ? rowLabel(homeRow(id)) : kit.tiers.find((t) => t.id === kit.parts[id].tier)!.label;
+          expect(first).toContain(where);
         }
       });
     });

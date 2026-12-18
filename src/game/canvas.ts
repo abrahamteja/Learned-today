@@ -1,9 +1,12 @@
 import type { StoryKit } from "./story";
 
-// Story mode's open canvas. You place every part on a grid yourself and draw the links between
-// them. A part only works when it's wired the way it would be in a real system: a load balancer
-// needs traffic coming in and servers to send it to, logs need every server writing to them,
-// backups need the database copying into them. Anything left unwired sits there doing nothing.
+// Story mode's board. It starts empty, and you put each part into the request flow yourself:
+// the edge where customers arrive, the front door, the services, the cache, the database, the
+// background jobs, or the operations row that watches it all. A part only works in the part of
+// the flow where it belongs, and only when what it depends on is there too: a load balancer needs
+// servers behind it, a replica needs a database to copy, alerts need logs or dashboards to read.
+// Under the hood the parts are wired the way a senior engineer would wire them, and the same
+// wiring rules decide what actually takes traffic.
 
 /** The customers. Always on the canvas, and every request starts here. */
 export const USERS = "users";
@@ -22,9 +25,71 @@ export interface Canvas {
   owned: Record<string, number>;
   /** Links as "from>to". */
   links: string[];
+  /** Where in the flow you put each part, by part id: a FLOW_ROWS id. */
+  rows?: Record<string, string>;
+  /** What a build like the last level's would have cost, when you start this level without it. Counts as already spent. */
+  credit?: number;
 }
 
-export const emptyCanvas = (): Canvas => ({ cells: {}, counts: {}, owned: {}, links: [] });
+export const emptyCanvas = (): Canvas => ({ cells: {}, counts: {}, owned: {}, links: [], rows: {} });
+
+/** The request flow, top to bottom, plus the operations row that watches it. */
+export const FLOW_ROWS = [
+  { id: "edge", label: "Edge" },
+  { id: "entry", label: "Front door" },
+  { id: "app", label: "Services" },
+  { id: "cache", label: "Cache" },
+  { id: "db", label: "Database" },
+  { id: "jobs", label: "Background" },
+  { id: "ops", label: "Operations" },
+] as const;
+
+export const rowLabel = (row: string) => FLOW_ROWS.find((r) => r.id === row)?.label ?? row;
+
+/** Where each part works in the flow. The first is where it usually goes. */
+const WORKS_IN: Record<string, string[]> = {
+  dns: ["edge"],
+  cdn: ["edge"],
+  failover: ["edge"],
+  region: ["edge"],
+  tls: ["edge", "entry"],
+  waf: ["edge", "entry"],
+  limiter: ["entry", "edge"],
+  lb: ["entry"],
+  gateway: ["entry"],
+  server: ["app"],
+  pay: ["app"],
+  orders: ["app"],
+  autoscale: ["app"],
+  warm: ["app"],
+  secrets: ["app"],
+  mesh: ["app"],
+  events: ["app", "jobs"],
+  cache: ["cache"],
+  db: ["db"],
+  replica: ["db"],
+  standby: ["db"],
+  shard: ["db"],
+  svcdb: ["db"],
+  backups: ["db"],
+  warehouse: ["db", "jobs"],
+  queue: ["jobs"],
+  bus: ["jobs"],
+  worker: ["jobs"],
+  logs: ["ops", "app"],
+  metrics: ["ops"],
+  tracing: ["ops", "app"],
+  alerts: ["ops"],
+  oncall: ["ops"],
+  status: ["ops"],
+  ci: ["ops"],
+};
+
+/** The parts of the flow where a part does its job. */
+export const worksIn = (id: string): string[] => WORKS_IN[id] ?? ["app"];
+
+/** Where a part usually goes. */
+export const homeRow = (id: string): string => worksIn(id)[0];
 
 /** Parts that do the app's work. Logs, dashboards and the like need every one of them wired in. */
 export const COMPUTE = ["server", "pay", "orders", "worker"];
@@ -105,8 +170,8 @@ export interface Wiring {
   broken?: string;
 }
 
-/** Work out which parts are wired well enough to do their job. Pure. */
-export function wire(kit: StoryKit, canvas: Canvas): Wiring {
+/** Work out which parts are wired well enough to do their job. Pure. With flow, the reasons speak of the board, not of links. */
+export function wire(kit: StoryKit, canvas: Canvas, flow = false): Wiring {
   const has = (id: string) => onCanvas(canvas, id);
   const links = new Set(canvas.links.filter((link) => ends(link).every(has)));
   const linked = (a: string, b: string) => links.has(linkId(a, b));
@@ -135,15 +200,18 @@ export function wire(kit: StoryKit, canvas: Canvas): Wiring {
     let why: string | undefined;
     if (PATH.includes(id) && !reached.has(id)) {
       const sources = (rule.from ?? []).filter(has);
-      why = sources.length
-        ? `no customer traffic reaches it. Link ${name(sources[0])} → ${name(id)}, and make sure that part is reached too.`
-        : `no customer traffic reaches it.`;
+      const front = sources[0] ?? rule.from?.[0];
+      why = flow
+        ? `no customer traffic reaches it${front ? `: it needs ${name(front)} in front of it` : ""}.`
+        : sources.length
+          ? `no customer traffic reaches it. Link ${name(sources[0])} → ${name(id)}, and make sure that part is reached too.`
+          : `no customer traffic reaches it.`;
     } else if (rule.from && !rule.from.some((source) => has(source) && linked(source, id) && (!PATH.includes(source) || reached.has(source)))) {
       const source = rule.from.find(has) ?? rule.from[0];
-      why = `nothing sends it anything. Link ${name(source)} → ${name(id)}.`;
+      why = flow ? `it needs ${name(source)} to work.` : `nothing sends it anything. Link ${name(source)} → ${name(id)}.`;
     } else if (rule.to && !rule.to.some((target) => has(target) && linked(id, target))) {
       const target = rule.to.find(has) ?? rule.to[0];
-      why = `it doesn't send anything on. Link ${name(id)} → ${name(target)}.`;
+      why = flow ? `it needs ${name(target)} behind it.` : `it doesn't send anything on. Link ${name(id)} → ${name(target)}.`;
     } else if (rule.every) {
       const missing = rule.every.filter((source) => has(source) && !linked(source, id));
       if (missing.length) why = `${missing.map(name).join(" and ")} ${missing.length > 1 ? "aren't" : "isn't"} linked to it.`;
@@ -151,16 +219,24 @@ export function wire(kit: StoryKit, canvas: Canvas): Wiring {
     }
     if (id === "tls" && !why) {
       const facing = (rule.to ?? []).filter((target) => linked(id, target) && linked(USERS, target));
-      if (!facing.length) why = `it has to sit where customers connect. Link it to the part Users link to.`;
+      if (!facing.length)
+        why = flow
+          ? `it needs something customers connect to, like a load balancer or an app server.`
+          : `it has to sit where customers connect. Link it to the part Users link to.`;
     }
     if (why) loose[id] = why;
     else alive[id] = count;
   }
 
   let broken: string | undefined;
-  if (!(alive.dns > 0)) broken = "Customers type rootcart.shop and get nothing back: DNS has to point them at your system. Link Users → DNS.";
+  if (!(alive.dns > 0))
+    broken = flow
+      ? "Customers type rootcart.shop and get nothing back: you need DNS at the edge to point them at your system."
+      : "Customers type rootcart.shop and get nothing back: DNS has to point them at your system. Link Users → DNS.";
   else if (!SERVICES.some((id) => alive[id] > 0))
-    broken = "There's no path from Users to an app server, so every request goes nowhere.";
+    broken = flow
+      ? "No app server is taking requests, so every request goes nowhere."
+      : "There's no path from Users to an app server, so every request goes nowhere.";
   else if (!SERVICES.some((id) => alive[id] > 0 && (linked(id, "db") || linked(id, "shard"))) || !(alive.db > 0))
     broken = "Your app has no database, so it can't save an account or an order.";
   return { alive, loose, broken };
@@ -250,10 +326,11 @@ export function cleanCanvas(counts: Record<string, number>): Canvas {
 
 /** Money spent on this canvas: parts beyond what you owned at the start. */
 export function canvasSpend(kit: StoryKit, canvas: Canvas): number {
-  return Object.entries(canvas.counts).reduce(
+  const spent = Object.entries(canvas.counts).reduce(
     (sum, [id, count]) => sum + (kit.parts[id]?.cost ?? 0) * Math.max(0, count - (canvas.owned[id] ?? 0)),
     0,
   );
+  return Math.max(0, spent - (canvas.credit ?? 0));
 }
 
 /** What everything on the canvas costs to run for a month: every part is billed again each level. */
@@ -287,14 +364,6 @@ export function boughtOn(canvas: Canvas): Record<string, number> {
   return bought;
 }
 
-/** Put a part on the canvas, or add a copy if it's already there. */
-export function place(canvas: Canvas, id: string, cell?: number): Canvas {
-  const count = canvas.counts[id] ?? 0;
-  if (count > 0 && !COUNTABLE.includes(id)) return canvas;
-  const at = count > 0 ? canvas.cells[id] : (cell ?? freeCell(canvas, id));
-  if (at < 0) return canvas;
-  return { ...canvas, counts: { ...canvas.counts, [id]: count + 1 }, cells: { ...canvas.cells, [id]: at } };
-}
 
 /** Take one copy off, which also stops its bill. The last copy takes its links with it. */
 export function unplace(canvas: Canvas, id: string): Canvas {
@@ -306,30 +375,19 @@ export function unplace(canvas: Canvas, id: string): Canvas {
   const counts = { ...canvas.counts };
   const cells = { ...canvas.cells };
   const owns = { ...less };
+  const rows = { ...canvas.rows };
   delete counts[id];
   delete cells[id];
   delete owns[id];
-  return { ...canvas, counts, cells, owned: owns, links: canvas.links.filter((link) => !ends(link).includes(id)) };
+  delete rows[id];
+  return { ...canvas, counts, cells, owned: owns, rows, links: canvas.links.filter((link) => !ends(link).includes(id)) };
 }
 
-/** Move a part to an empty cell. */
-export function move(canvas: Canvas, id: string, cell: number): Canvas {
-  const taken = new Set([USERS_CELL, ...Object.values(canvas.cells)]);
-  if (taken.has(cell) || cell < 0 || cell >= COLS * ROWS) return canvas;
-  return { ...canvas, cells: { ...canvas.cells, [id]: cell } };
-}
 
-/** Add a link, or take it away if it's already there. */
-export function toggleLink(canvas: Canvas, from: string, to: string): Canvas {
-  const id = linkId(from, to);
-  if (canvas.links.includes(id)) return { ...canvas, links: canvas.links.filter((link) => link !== id) };
-  if (!canLink(from, to)) return canvas;
-  return { ...canvas, links: [...canvas.links, id] };
-}
 
 /** The same canvas, with everything on it now owned: how the next level starts. */
 export function carryOver(canvas: Canvas): Canvas {
-  return { ...canvas, owned: { ...canvas.counts }, links: [...canvas.links] };
+  return { ...canvas, owned: { ...canvas.counts }, links: [...canvas.links], rows: { ...canvas.rows }, credit: 0 };
 }
 
 /** The part each story design decision belongs to, by socket id. Its gear shows on that part. */
@@ -356,3 +414,53 @@ export const SLOT_HOST: Record<string, string> = {
   "region-data": "region",
   incident: "oncall",
 };
+
+/** Parts sitting in a part of the flow where they can't do their job, with why. */
+export function misplaced(canvas: Canvas): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [id, count] of Object.entries(canvas.counts)) {
+    if (count <= 0) continue;
+    const row = canvas.rows?.[id] ?? homeRow(id);
+    const fits = worksIn(id);
+    if (!fits.includes(row)) out[id] = `it does nothing in ${rowLabel(row)}. It belongs in ${fits.map(rowLabel).join(" or ")}.`;
+  }
+  return out;
+}
+
+/** What the board does: parts in the right part of the flow, wired as a senior engineer would. */
+export function wireBoard(kit: StoryKit, canvas: Canvas): Wiring {
+  const wrong = misplaced(canvas);
+  const counts = Object.fromEntries(Object.entries(canvas.counts).filter(([id, n]) => n > 0 && !wrong[id]));
+  const wiring = wire(kit, cleanCanvas(counts), true);
+  return { ...wiring, loose: { ...wiring.loose, ...wrong } };
+}
+
+/** Put a part into a part of the flow, or add a copy where it already is. */
+export function putIn(canvas: Canvas, id: string, row?: string): Canvas {
+  const count = canvas.counts[id] ?? 0;
+  if (count > 0 && !COUNTABLE.includes(id)) return canvas;
+  const at = count > 0 ? (canvas.rows?.[id] ?? homeRow(id)) : (row ?? homeRow(id));
+  return { ...canvas, counts: { ...canvas.counts, [id]: count + 1 }, rows: { ...canvas.rows, [id]: at } };
+}
+
+/** Move a part, every copy of it, to another part of the flow. */
+export function moveTo(canvas: Canvas, id: string, row: string): Canvas {
+  if (!((canvas.counts[id] ?? 0) > 0)) return canvas;
+  return { ...canvas, rows: { ...canvas.rows, [id]: row } };
+}
+
+/** The parts in one part of the flow, in the order the kit lists them. */
+export function partsIn(kit: { parts: Record<string, unknown> }, canvas: Canvas, row: string): string[] {
+  return Object.keys(kit.parts).filter((id) => (canvas.counts[id] ?? 0) > 0 && (canvas.rows?.[id] ?? homeRow(id)) === row);
+}
+
+/** A board with these parts, each in its usual place. */
+export function boardOf(counts: Record<string, number>): Canvas {
+  const canvas = emptyCanvas();
+  for (const [id, count] of Object.entries(counts)) {
+    if (count <= 0) continue;
+    canvas.counts[id] = count;
+    canvas.rows![id] = homeRow(id);
+  }
+  return canvas;
+}

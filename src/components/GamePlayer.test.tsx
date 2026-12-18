@@ -228,104 +228,91 @@ describe("GamePlayer", () => {
     expect(screen.queryByRole("heading", { name: "Level 4-1 is locked" })).toBeNull();
   });
 
-  describe("story mode canvas", () => {
-    const square = (n: number) => click(`Empty square ${n}`);
-    const node = (id: string) => fireEvent.click(screen.getByTestId(`node-${id}`));
-    const put = (part: string, n: number) => {
+  describe("story mode board", () => {
+    const put = (part: string, row: string) => {
       click(`Add ${part}`);
-      square(n);
+      click(`Put ${part} in ${row}`);
     };
-    const link = (from: string, to: string) => {
-      node(from);
-      node(to);
-      node(from);
+    const tapPart = (id: string) => fireEvent.click(screen.getByTestId(`part-${id}`));
+    const launchDay = () => {
+      put("DNS", "Edge");
+      put("HTTPS certificate", "Edge");
+      put("App server", "Services");
+      put("Database", "Database");
+      put("Backups", "Database");
+      put("Logging", "Operations");
+      put("Alerts", "Operations");
     };
 
-    it("starts on an empty canvas with only your customers, and cash from sales", () => {
+    it("starts on an empty board, with cash from sales", () => {
       render(<GamePlayer level={getLevel("story-1")!} />);
       expect(screen.getByTestId("cash-note").textContent).toMatch(/This month.s sales: \$450\. That leaves \$450 to grow the system\./);
       click("Start wave 1 ▶");
-      expect(screen.getByTestId("node-users")).toBeTruthy();
-      expect(screen.queryByTestId("node-dns")).toBeNull();
+      expect(screen.getByTestId("tier-edge").textContent).toMatch(/Empty/);
+      expect(screen.queryByTestId("part-dns")).toBeNull();
       expect(screen.getByTestId("coins").textContent).toBe("$450");
     });
 
-    it("places parts where you tap and draws the links you make", () => {
+    it("puts a part wherever you tap in the flow, and says when it's in the wrong place", () => {
       render(<GamePlayer level={getLevel("story-1")!} />);
       click("Start wave 1 ▶");
-      put("DNS", 1);
-      expect(screen.getByTestId("node-dns")).toBeTruthy();
+      put("DNS", "Database");
+      expect(screen.getByTestId("tier-db").contains(screen.getByTestId("part-dns"))).toBe(true);
       expect(screen.getByTestId("coins").textContent).toBe("$440");
-      node("users");
-      node("dns");
-      expect(screen.getByTestId("link-users>dns")).toBeTruthy();
+      expect(screen.getByTestId("loose-note").textContent).toMatch(/Not working yet: DNS/);
+      // A part you just put down opens its details.
+      expect(screen.getByText(/it does nothing in Database\. It belongs in Edge\./)).toBeTruthy();
+      click("Move");
+      click("Move DNS to Edge");
+      expect(screen.getByTestId("tier-edge").contains(screen.getByTestId("part-dns"))).toBe(true);
+      expect(screen.queryByTestId("loose-note")).toBeNull();
     });
 
-    it("pays a later level from sales, bills what's already running, and frees cash when you take a part off", () => {
+    it("bills what you're already running from the last level, and frees cash when you take a part off", () => {
       window.localStorage.setItem(KEY, JSON.stringify({ version: 2, best: { "story-1": { best: 90, stars: 3 } }, runs: [] }));
+      const counts = { dns: 1, server: 1, db: 1, tls: 1, logs: 1, alerts: 1, backups: 1 };
+      const rows = { dns: "edge", server: "app", db: "db", tls: "edge", logs: "ops", alerts: "ops", backups: "db" };
+      window.localStorage.setItem("learned-today:canvas:story-1", JSON.stringify({ cells: {}, counts, owned: counts, links: [], rows }));
       render(<GamePlayer level={getLevel("story-2")!} />);
       expect(screen.getByTestId("cash-note").textContent).toMatch(/sales: \$730\. Running what you've built costs \$360 a month\. That leaves \$370/);
       click("Start wave 1 ▶");
+      expect(screen.getByTestId("part-server")).toBeTruthy();
       expect(screen.getByTestId("coins").textContent).toBe("$370");
-      node("backups");
+      tapPart("backups");
       click("Take it off (saves $30 a month)");
-      expect(screen.queryByTestId("node-backups")).toBeNull();
+      expect(screen.queryByTestId("part-backups")).toBeNull();
       expect(screen.getByTestId("coins").textContent).toBe("$400");
     });
 
-    it("fails a run whose wiring leaves customers nowhere to go, and says why", () => {
+    it("fails a run with no app server, and says why", () => {
       render(<GamePlayer level={getLevel("story-1")!} />);
       click("Start wave 1 ▶");
-      put("DNS", 1);
-      link("users", "dns");
+      put("DNS", "Edge");
       click("Run wave 1 ▶");
       playOut();
-      expect(screen.getByText(/no path from Users to an app server/)).toBeTruthy();
+      expect(screen.getAllByText(/No app server is taking requests/).length).toBeGreaterThan(0);
     });
 
-    it("holds the first wave when you build and wire launch day yourself", () => {
+    it("holds the first wave when you build launch day yourself", () => {
       render(<GamePlayer level={getLevel("story-1")!} />);
       click("Start wave 1 ▶");
-      put("DNS", 1);
-      put("App server", 6);
-      put("Database", 22);
-      put("HTTPS certificate", 3);
-      put("Logging", 29);
-      put("Alerts", 31);
-      put("Backups", 26);
-      expect(screen.getByTestId("loose-note").textContent).toMatch(/Not wired yet/);
-      link("users", "dns");
-      link("users", "server");
-      link("server", "db");
-      link("tls", "server");
-      link("server", "logs");
-      link("logs", "alerts");
-      link("db", "backups");
+      launchDay();
       expect(screen.queryByTestId("loose-note")).toBeNull();
       click("Run wave 1 ▶");
       playOut();
       expect(screen.getByText("✅ Wave 1 held!")).toBeTruthy();
     });
 
-    it("has the reviewer fail a part that's on the canvas but not wired", () => {
+    it("has the reviewer fail a part that's on the board in the wrong place", () => {
       render(<GamePlayer level={getLevel("story-1")!} />);
       click("Start wave 1 ▶");
-      put("DNS", 1);
-      put("App server", 6);
-      put("Database", 22);
-      put("HTTPS certificate", 3);
-      put("Logging", 29);
-      put("Alerts", 31);
-      put("Backups", 26);
-      link("users", "dns");
-      link("users", "server");
-      link("server", "db");
-      link("tls", "server");
-      link("server", "logs");
-      link("logs", "alerts");
+      launchDay();
+      tapPart("backups");
+      click("Move");
+      click("Move Backups to Cache");
       click("Run wave 1 ▶");
       playOut();
-      expect(screen.getAllByText(/Backups is on the canvas, but nothing sends it anything/).length).toBeGreaterThan(0);
+      expect(screen.getAllByText(/Backups is on the board, but it does nothing in Cache/).length).toBeGreaterThan(0);
     });
   });
 });

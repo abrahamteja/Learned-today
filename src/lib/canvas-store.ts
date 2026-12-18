@@ -25,6 +25,8 @@ function set(key: string, value: string) {
 
 const isCounts = (value: unknown): value is Record<string, number> =>
   typeof value === "object" && value !== null && Object.values(value).every((n) => typeof n === "number" && Number.isFinite(n));
+const isRows = (value: unknown): value is Record<string, string> =>
+  typeof value === "object" && value !== null && Object.values(value).every((row) => typeof row === "string");
 
 /** The canvas you cleared a level with, or null when there isn't a good one saved. */
 export function loadCanvas(levelId: string): Canvas | null {
@@ -32,9 +34,9 @@ export function loadCanvas(levelId: string): Canvas | null {
   if (!raw) return null;
   try {
     const data = JSON.parse(raw) as Partial<Canvas>;
-    if (!isCounts(data.cells) || !isCounts(data.counts) || !isCounts(data.owned)) return null;
+    if (!isCounts(data.cells) || !isCounts(data.counts) || !isCounts(data.owned) || !isRows(data.rows)) return null;
     if (!Array.isArray(data.links) || !data.links.every((link) => typeof link === "string" && link.includes(">"))) return null;
-    return { cells: data.cells, counts: data.counts, owned: data.owned, links: data.links };
+    return { cells: data.cells, counts: data.counts, owned: data.owned, links: data.links, rows: data.rows };
   } catch {
     return null;
   }

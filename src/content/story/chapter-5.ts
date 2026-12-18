@@ -350,7 +350,7 @@ export const chapter5: StoryDef[] = [
     teaches: "Everything at once, and running an incident",
     facts: [
       "About 12,000 requests a second, 1.3 times that in the evening",
-      "Everything you've built is on the canvas",
+      "Everything you've built is on the board",
       "Your standby took over once already today",
       "Customers want to know what's happening during an outage",
       "Several engineers will want to jump in at once",
