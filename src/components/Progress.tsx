@@ -10,6 +10,18 @@ export interface MapLevel {
   title: string;
   teaches: string;
   boss?: boolean;
+  /** Short code on the map stop. Defaults to the id. */
+  badge?: string;
+  /** How text names the level, like "Level 3". Defaults to the id. */
+  label?: string;
+  /** Story mode only: which chapter the level opens or belongs to. */
+  chapter?: number;
+}
+
+export interface MapChapter {
+  number: number;
+  name: string;
+  tagline: string;
 }
 
 export interface MapWorld {
@@ -18,6 +30,9 @@ export interface MapWorld {
   tagline: string;
   levels: MapLevel[];
   coming: string[];
+  /** The small heading above the name, like "World 2". */
+  kicker?: string;
+  chapters?: MapChapter[];
 }
 
 const cleared = (progress: ReturnType<typeof useProgress>, id: string) => (progress[id]?.stars ?? 0) > 0;
@@ -36,7 +51,7 @@ export function NextUp({ levels }: { levels: MapLevel[] }) {
         {next ? (done === 0 ? "Start here" : "Continue") : "All clear. Go for three stars"}
       </p>
       <p className="mt-1 text-lg font-medium">
-        {target.id} · {target.title}
+        {target.label ?? target.id} · {target.title}
       </p>
       <p className="mt-1 text-sm text-gray-300">{target.teaches}</p>
     </Link>
@@ -63,7 +78,7 @@ export function ProgressSummary({ ids }: { ids: string[] }) {
 }
 
 /** Each world's levels as a path of stops, opening one at a time. */
-export function WorldMap({ worlds }: { worlds: MapWorld[] }) {
+export function WorldMap({ worlds, heading, note }: { worlds: MapWorld[]; heading?: string; note?: string }) {
   const progress = useProgress();
   const order = worlds.flatMap((world) => world.levels.map((level) => level.id));
   // The first level of every world is always open; the rest open once the one before is cleared.
@@ -75,9 +90,15 @@ export function WorldMap({ worlds }: { worlds: MapWorld[] }) {
 
   return (
     <div className="flex flex-col gap-4">
+      {heading && (
+        <header className="flex flex-col gap-1">
+          <h2 className="text-sm font-medium uppercase tracking-widest text-gray-400">{heading}</h2>
+          {note && <p className="text-sm text-gray-400">{note}</p>}
+        </header>
+      )}
       {worlds.map((world) => (
         <section key={world.number} className="rounded-xl border border-white/10 bg-white/5 p-4">
-          <p className="font-mono text-xs uppercase tracking-widest text-amber-300">World {world.number}</p>
+          <p className="font-mono text-xs uppercase tracking-widest text-amber-300">{world.kicker ?? `World ${world.number}`}</p>
           <h2 className="text-lg font-medium">{world.name}</h2>
           <p className="text-sm text-gray-400">{world.tagline}</p>
 
@@ -86,6 +107,10 @@ export function WorldMap({ worlds }: { worlds: MapWorld[] }) {
               {world.levels.map((level, i) => {
                 const stars = progress[level.id]?.stars ?? 0;
                 const unlocked = open(level.id);
+                const chapter =
+                  level.chapter !== undefined && level.chapter !== world.levels[i - 1]?.chapter
+                    ? world.chapters?.find((c) => c.number === level.chapter)
+                    : undefined;
                 const node = (
                   <span className="flex items-center gap-3">
                     <span
@@ -97,7 +122,7 @@ export function WorldMap({ worlds }: { worlds: MapWorld[] }) {
                             : "border-white/15 text-gray-500"
                       }`}
                     >
-                      {unlocked ? level.id : "🔒"}
+                      {unlocked ? (level.badge ?? level.id) : "🔒"}
                     </span>
                     <span className="flex flex-1 flex-col">
                       <span className={`text-base ${unlocked ? "" : "text-gray-500"}`}>
@@ -121,7 +146,15 @@ export function WorldMap({ worlds }: { worlds: MapWorld[] }) {
                 );
                 return (
                   <li key={level.id} className="flex flex-col">
-                    {i > 0 && <span aria-hidden="true" className="ml-5 h-3 w-px bg-white/20" />}
+                    {chapter && (
+                      <span className={`flex flex-col ${i > 0 ? "mt-3" : ""} mb-2`}>
+                        <span className="font-mono text-[11px] uppercase tracking-widest text-emerald-300">
+                          Chapter {chapter.number} · {chapter.name}
+                        </span>
+                        <span className="text-xs text-gray-400">{chapter.tagline}</span>
+                      </span>
+                    )}
+                    {i > 0 && !chapter && <span aria-hidden="true" className="ml-5 h-3 w-px bg-white/20" />}
                     {unlocked ? (
                       <Link href={`/play/${level.id}`} className="rounded-lg active:bg-white/10">
                         {node}

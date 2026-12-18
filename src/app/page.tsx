@@ -1,13 +1,24 @@
 import Link from "next/link";
 import { NextUp, ProgressSummary, WorldMap, type MapWorld } from "@/components/Progress";
-import { levels, worlds } from "@/content/worlds";
+import { STORY_WORLD, levelBadge, levelName, levels, worlds } from "@/content/worlds";
+import type { GameLevel } from "@/game/level";
 
 const steps = [
-  { title: "Read the problem", body: "A real interview prompt, its requirements and your budget in coins." },
-  { title: "Build on the board", body: "Tap parts into place and plug design choices into sockets." },
-  { title: "Survive the waves", body: "Traffic and surprises hit your system. Watch it hold or break, then fix it." },
-  { title: "Pass the quiz", body: "Three quick questions to lock in the ideas and clear the level." },
+  { title: "Read the problem", body: "See what changed, what's at stake and your budget in coins." },
+  { title: "Build on the board", body: "Add parts and plug design choices into sockets. Last level's build is already there." },
+  { title: "Survive the waves", body: "Traffic, attackers, crashes and bad deploys hit your system. Watch it hold or break." },
+  { title: "Pass the review", body: "Forget security, logs or alerts and the reviewer fails you. Then three quick questions." },
 ];
+
+const mapLevel = (level: GameLevel) => ({
+  id: level.id,
+  title: level.title,
+  teaches: level.teaches,
+  boss: level.boss,
+  badge: levelBadge(level),
+  label: levelName(level),
+  ...(level.engine === "story" ? { chapter: level.chapter } : {}),
+});
 
 export default function Home() {
   const map: MapWorld[] = worlds.map((world) => ({
@@ -15,9 +26,13 @@ export default function Home() {
     name: world.name,
     tagline: world.tagline,
     coming: world.coming,
-    levels: world.levels.map(({ id, title, teaches, boss }) => ({ id, title, teaches, boss })),
+    kicker: world.number === STORY_WORLD ? "Start here" : undefined,
+    chapters: world.chapters,
+    levels: world.levels.map(mapLevel),
   }));
-  const playable = levels.map(({ id, title, teaches, boss }) => ({ id, title, teaches, boss }));
+  const story = map.filter((world) => world.number === STORY_WORLD);
+  const practice = map.filter((world) => world.number !== STORY_WORLD);
+  const playable = levels.map(mapLevel);
 
   return (
     <div className="flex flex-col gap-6">
@@ -25,7 +40,7 @@ export default function Home() {
         <p className="font-mono text-xs uppercase tracking-widest text-emerald-400">System design, played</p>
         <h1 className="text-3xl font-semibold">Learned Today</h1>
         <p className="text-base text-gray-300">
-          Every level is a real interview problem you solve on the board: place parts, plug in design choices, and survive waves of traffic, crashes and bad deploys.
+          Run the tech for Rootcart, a plant shop, from launch day on one server to 200 engineers running many services. Every level it grows, and your design has to keep up.
         </p>
       </header>
 
@@ -52,7 +67,12 @@ export default function Home() {
         </p>
       </section>
 
-      <WorldMap worlds={map} />
+      <WorldMap worlds={story} />
+      <WorldMap
+        worlds={practice}
+        heading="Practice worlds"
+        note="One topic each, like interview drills. The first level of every world is open."
+      />
     </div>
   );
 }

@@ -1,5 +1,6 @@
 import type { DesignMod, SimEvent, WebSpec } from "@/sim/level";
 import type { FlowEffect, FlowEvent, FlowMod, FlowSpec } from "./flow";
+import type { StoryEvent, StoryMod, StorySpec } from "./story";
 import type { QuizQuestion, Slot, Wave } from "./types";
 
 interface LevelBase {
@@ -45,4 +46,17 @@ export interface FlowLevel extends LevelBase {
   waves: Wave<FlowEvent>[];
 }
 
-export type GameLevel = WebLevel | FlowLevel;
+export interface StoryLevel extends LevelBase {
+  engine: "story";
+  /** Which part of the story: 1 to 5. */
+  chapter: number;
+  /** Customers at this point in the story, a few words, like "2,000 customers". */
+  users: string;
+  spec: StorySpec;
+  slots: Slot<StoryMod>[];
+  waves: Wave<StoryEvent>[];
+  /** Parts a reviewer requires on the board, checked before anything runs. */
+  musts: string[];
+}
+
+export type GameLevel = WebLevel | FlowLevel | StoryLevel;

@@ -2,6 +2,27 @@
 // every socket. The tests check it holds every wave, costs exactly the level's par and needs every
 // part it buys. The game's clues read it too.
 export const parBuilds: Record<string, Record<string, number>> = {
+  // Story mode. Each level starts with every part the ones before it bought.
+  "story-1": { tls: 1, logs: 1, alerts: 1, backups: 1 },
+  "story-2": { lb: 1, server: 2, secrets: 1 },
+  "story-3": { cdn: 1 },
+  "story-4": { cache: 1, events: 1 },
+  "story-5": { limiter: 1, metrics: 1, waf: 1 },
+  "story-6": { server: 2, replica: 1 },
+  "story-7": { queue: 1, worker: 2 },
+  "story-8": { standby: 1, oncall: 1 },
+  "story-9": { ci: 1 },
+  "story-10": { warehouse: 1 },
+  "story-11": { pay: 1 },
+  "story-12": { gateway: 1 },
+  "story-13": { tracing: 1 },
+  "story-14": { orders: 1, bus: 1 },
+  "story-15": { svcdb: 1 },
+  "story-16": { mesh: 1 },
+  "story-17": { shard: 1 },
+  "story-18": { autoscale: 1, warm: 1, worker: 1 },
+  "story-19": { region: 1, failover: 1 },
+  "story-20": { status: 1, standby: 1 },
   "1-1": { server: 3, cache: 1, replica: 1 },
   "1-2": { limiter: 1, server: 2 },
   "1-3": { server: 5, pooler: 1, cache: 1 },

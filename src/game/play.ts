@@ -2,6 +2,8 @@ import { explainCause, simulate } from "@/sim/engine";
 import { PARTS, PART_KINDS, TIERS, TIER_LABEL, emptyBuild, type Build } from "@/sim/parts";
 import { runFlow } from "./flow";
 import { flowKits } from "./kits";
+import { runStory } from "./story";
+import { storyKit } from "./story-kit";
 import type { GameLevel } from "./level";
 import type { Board, Frame, Kit, Run, SlotOption } from "./types";
 
@@ -11,6 +13,7 @@ const webKit: Kit = {
 };
 
 export function kitFor(level: GameLevel): Kit {
+  if (level.engine === "story") return storyKit;
   return level.engine === "web" ? webKit : flowKits[level.spec.kit];
 }
 
@@ -49,6 +52,9 @@ const pct = (value: number) => `${Math.round(value * 1000) / 10}%`;
 /** Run the board through one wave of the level. Pure. */
 export function runWave(level: GameLevel, board: Board, wave: number): Run {
   const open = openSlots(level, wave);
+  if (level.engine === "story") {
+    return runStory(storyKit, level, board, open, level.waves[wave].events);
+  }
   if (level.engine === "flow") {
     return runFlow(flowKits[level.spec.kit], level, board, open, level.waves[wave].events);
   }
@@ -100,6 +106,11 @@ export function budgetFor(level: GameLevel, senior = false): number {
 export function goalsOf(level: GameLevel, senior = false): string[] {
   const money = `$${budgetFor(level, senior)} to spend`;
   if (level.engine === "web") return [`p95 under ${level.spec.p95Ms} ms`, "Hold 29 of 30 seconds", money];
+  if (level.engine === "story") {
+    const goals = [`${level.spec.sloPct}% of requests succeed`, "No breaches", "Pass the reviewer"];
+    if (level.spec.maxLagS !== undefined) goals.push(`Jobs at most ${level.spec.maxLagS} s late`);
+    return [...goals, money];
+  }
   const what = {
     devops: "of requests succeed",
     data: "of events arrive",

@@ -18,7 +18,9 @@ export const slotTerms = (slot: Slot): Term[] =>
 /** Every term a level uses, from its problem, waves, parts, sockets and quiz. */
 export function levelTerms(level: GameLevel): Term[] {
   const kit = kitFor(level);
-  const parts = [...Object.keys(level.start), ...trayFor(level, level.waves.length - 1)].map((id) => kit.parts[id]).filter(Boolean);
+  // Story levels start with everything built so far; list only what this level brings in, or the list grows every level.
+  const started = level.engine === "story" ? [] : Object.keys(level.start);
+  const parts = [...started, ...trayFor(level, level.waves.length - 1)].map((id) => kit.parts[id]).filter(Boolean);
   return termsIn(
     level.prompt,
     level.brief,

@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { GamePlayer } from "@/components/GamePlayer";
-import { getLevel, levels, nextLevel } from "@/content/worlds";
+import { getLevel, levelName, levels, nextLevel } from "@/content/worlds";
 
 export function generateStaticParams() {
   return levels.map((level) => ({ level: level.id }));
@@ -10,7 +10,7 @@ export function generateStaticParams() {
 export async function generateMetadata({ params }: PageProps<"/play/[level]">): Promise<Metadata> {
   const { level: id } = await params;
   const level = getLevel(id);
-  return { title: level ? `${level.id} ${level.title} · Learned Today` : "Learned Today" };
+  return { title: level ? `${levelName(level)}: ${level.title} · Learned Today` : "Learned Today" };
 }
 
 export default async function PlayPage({ params }: PageProps<"/play/[level]">) {
@@ -18,5 +18,5 @@ export default async function PlayPage({ params }: PageProps<"/play/[level]">) {
   const level = getLevel(id);
   if (!level) notFound();
   const next = nextLevel(level.id);
-  return <GamePlayer level={level} next={next && { id: next.id, title: next.title, world: next.world }} />;
+  return <GamePlayer level={level} next={next && { id: next.id, title: next.title, world: next.world, label: levelName(next) }} />;
 }

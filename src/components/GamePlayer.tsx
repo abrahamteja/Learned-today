@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import type { Term } from "@/content/glossary";
 import { cluesFor, levelTerms, partTerms, slotTerms } from "@/content/hints";
-import { isUnlocked, levels as allLevels } from "@/content/worlds";
+import { STORY_WORLD, isUnlocked, levelName, levels as allLevels } from "@/content/worlds";
 import type { GameLevel } from "@/game/level";
 import {
   QUIZ_PASS,
@@ -349,6 +349,8 @@ export interface NextLevel {
   id: string;
   title: string;
   world: number;
+  /** How text names it, like "Level 3". Defaults to the id. */
+  label?: string;
 }
 
 export function GamePlayer({ level, next }: { level: GameLevel; next?: NextLevel }) {
@@ -399,10 +401,10 @@ export function GamePlayer({ level, next }: { level: GameLevel; next?: NextLevel
         <Link href="/" className="text-sm text-emerald-400">
           ← World map
         </Link>
-        <h1 className="text-2xl font-semibold">Level {level.id} is locked</h1>
-        <p className="text-gray-300">Clear level {previous.id} first.</p>
+        <h1 className="text-2xl font-semibold">{levelName(level)} is locked</h1>
+        <p className="text-gray-300">Clear {levelName(previous)} first.</p>
         <Link href={`/play/${previous.id}`} className="rounded-xl bg-emerald-500 p-3 text-center font-medium text-gray-950">
-          Play {previous.id}: {previous.title}
+          Play {levelName(previous)}: {previous.title}
         </Link>
       </div>
     );
@@ -519,7 +521,8 @@ export function GamePlayer({ level, next }: { level: GameLevel; next?: NextLevel
           ← World map
         </Link>
         <span className="font-mono text-xs text-gray-400">
-          Level {level.id}
+          {level.engine === "story" ? `Chapter ${level.chapter} · ` : ""}
+          {levelName(level)}
           {level.boss ? " · Boss" : ""}
         </span>
       </div>
@@ -528,7 +531,9 @@ export function GamePlayer({ level, next }: { level: GameLevel; next?: NextLevel
 
       {phase === "intro" && (
         <section className={card} aria-label="The problem">
-          <p className="font-mono text-xs uppercase tracking-widest text-amber-300">The interviewer says</p>
+          <p className="font-mono text-xs uppercase tracking-widest text-amber-300">
+            {level.engine === "story" ? `Rootcart · ${level.users}` : "The interviewer says"}
+          </p>
           <p className="text-lg font-medium">“{level.prompt}”</p>
           <p className="text-gray-300">{level.brief}</p>
           <ul className="flex flex-col gap-1 text-sm text-gray-300" aria-label="Requirements">
@@ -536,6 +541,14 @@ export function GamePlayer({ level, next }: { level: GameLevel; next?: NextLevel
               <li key={fact}>· {fact}</li>
             ))}
           </ul>
+          {level.engine === "story" && (
+            <p className="text-sm text-gray-300">
+              {level.number > 1 ? "Last level's build is already on the board. " : ""}
+              {level.musts.length > 0
+                ? `A senior reviewer fails the design on the spot without: ${level.musts.map((id) => kit.parts[id]?.name ?? id).join(", ")}.`
+                : "A senior reviewer still checks every design before it ships."}
+            </p>
+          )}
           <ul className="flex flex-wrap gap-2" aria-label="Goals">
             {goalsOf(level, senior).map((goal) => (
               <li key={goal} className="rounded-full bg-emerald-400/10 px-3 py-1 font-mono text-xs text-emerald-200">
@@ -848,8 +861,12 @@ export function GamePlayer({ level, next }: { level: GameLevel; next?: NextLevel
           </p>
           {next ? (
             <Link href={`/play/${next.id}`} className={primary}>
-              {next.world !== level.world ? `World ${level.world} cleared! Next: ` : "Next: "}
-              {next.id} {next.title}
+              {next.world === level.world
+                ? "Next: "
+                : level.world === STORY_WORLD
+                  ? "Story cleared! Practice next: "
+                  : `World ${level.world} cleared! Next: `}
+              {next.label ?? next.id} {next.title}
             </Link>
           ) : (
             <Link href="/" className={primary}>

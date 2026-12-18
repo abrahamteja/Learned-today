@@ -1,12 +1,12 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { ProgressView } from "@/components/ProgressView";
-import { levels as allLevels, worldName } from "@/content/worlds";
+import { levelName, levels as allLevels, placeName } from "@/content/worlds";
 
 export const metadata: Metadata = { title: "Your progress · Learned Today" };
 
 export default function ProgressPage() {
-  const levels = allLevels.map(({ id, title, world }) => ({ id, title: `${id} ${title}`, zoneName: `World ${world}: ${worldName(world)}` }));
+  const levels = allLevels.map((level) => ({ id: level.id, title: `${levelName(level)}: ${level.title}`, zoneName: placeName(level.world) }));
 
   return (
     <div className="flex flex-col gap-6">

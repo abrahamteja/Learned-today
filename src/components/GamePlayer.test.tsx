@@ -220,7 +220,7 @@ describe("GamePlayer", () => {
   it("keeps a level locked until the one before it is cleared", () => {
     render(<GamePlayer level={getLevel("2-2")!} />);
     expect(screen.getByRole("heading", { name: "Level 2-2 is locked" })).toBeTruthy();
-    expect(screen.getByRole("link", { name: `Play 2-1: ${getLevel("2-1")!.title}` })).toBeTruthy();
+    expect(screen.getByRole("link", { name: `Play Level 2-1: ${getLevel("2-1")!.title}` })).toBeTruthy();
   });
 
   it("opens the first level of a world without clearing the world before it", () => {
