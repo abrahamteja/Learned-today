@@ -107,6 +107,8 @@ export interface Run {
   passed: boolean;
   failedAt?: number;
   cause?: string;
+  /** Story mode: the part of the flow where it broke, a board row id. */
+  where?: string;
 }
 
 /** What the player has put on the board: parts bought, and the option plugged into each socket. */

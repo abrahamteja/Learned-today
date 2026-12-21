@@ -137,7 +137,7 @@ export const glossary: Term[] = [
     what: "An L7 server in front of your app servers. It holds slow uploads and downloads until they're complete, so app servers aren't tied up waiting.",
     like: "A waiter who takes a slow customer's whole order before going to the kitchen, so the chef never waits.",
     when: "When many users are on slow phone networks, or you need routing, TLS or caching at the edge.",
-    match: /reverse proxy|slow (?:clients|phone|uploads)/i,
+    match: /reverse proxy|slow (?:clients|phone|uploads)|Nginx|HAProxy/i,
   },
   {
     id: "rate-limiter",
@@ -182,7 +182,7 @@ export const glossary: Term[] = [
     what: "A fast memory store, like Redis, that keeps answers to repeat reads so the database doesn't do the same work again.",
     like: "Keeping your most-used tools on the bench instead of in the shed.",
     when: "When the same data is read far more often than it changes.",
-    match: /\bcach(?:e|es|ed|ing)\b|Redis/i,
+    match: /\bcach(?:e|es|ed|ing)\b|Redis|Memcached/i,
   },
   {
     id: "ttl",
@@ -290,7 +290,7 @@ export const glossary: Term[] = [
     what: "Tables with rows and columns, like Postgres. Great for relations and transactions, but one primary takes all the writes.",
     like: "A well-organized spreadsheet with strict columns.",
     when: "Most apps start here; it's the default until writes outgrow one machine.",
-    match: /\bSQL\b(?! injection)|Postgres/,
+    match: /\bSQL\b(?! injection)|Postgres|MySQL/,
   },
   {
     id: "wide-column",
@@ -586,12 +586,12 @@ export const glossary: Term[] = [
   },
   {
     id: "orchestrator",
-    term: "Orchestrator",
+    term: "Orchestrator (DAGs)",
     group: "Data",
-    what: "A scheduler like Airflow that runs jobs in order, on time, and retries the ones that fail.",
+    what: "A scheduler like Airflow that runs jobs in order, on time, and retries the ones that fail. The jobs and their order form a DAG: a graph of steps where each runs once the ones before it finish.",
     like: "A project manager with a checklist and a calendar.",
-    when: "Batch jobs with steps that depend on each other.",
-    match: /orchestrat|Airflow/i,
+    when: "Batch jobs with steps that depend on each other, like exporting data and then loading a warehouse.",
+    match: /orchestrat|Airflow|workflow scheduler|\bDAGs?\b/i,
   },
   {
     id: "backfill",

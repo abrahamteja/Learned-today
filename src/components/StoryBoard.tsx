@@ -1,11 +1,13 @@
 "use client";
 
 import { COUNTABLE, FLOW_ROWS, partsIn, type Canvas, type Wiring } from "@/game/canvas";
+import type { Kind } from "@/game/kinds";
 import type { Kit, Slot, TierState } from "@/game/types";
 
 // The story board: the request flow from your customers down, one row per part of it, and an
-// operations row that watches it all. It starts empty. You put each part into the row you think
-// it belongs in, and while a run plays, traffic flows down the rows and each one shows how it's doing.
+// operations row that watches it all. It starts empty. Tap a row to pick what goes there. While a
+// run plays, traffic flows down the rows and each one shows how it's doing. When something is in
+// the wrong place, or the run breaks, the message sits on the row where it happened.
 
 const rowStyle: Record<TierState, string> = {
   missing: "border-white/10 bg-white/[0.02]",
@@ -40,20 +42,27 @@ export interface StoryBoardProps {
   meters?: Record<string, string>;
   staleMeters?: boolean;
   selected: string | null;
-  /** A part from the tray waiting for a row, or the selected part being moved. */
-  placing: string | null;
+  /** The selected part is being moved: each row offers itself. */
   moving: boolean;
   /** Design decisions open on the board, by the part they belong to. */
   settings: Record<string, Slot[]>;
   /** Decisions still to make, by socket id. */
   unset: Set<string>;
+  /** The technology each part runs as. */
+  kindOf: (part: string) => Kind | undefined;
+  /** Parts that do nothing where they are, with why, by row. */
+  problems: Record<string, string[]>;
+  /** Where the last run broke, and why. */
+  broke?: { row: string; text: string };
+  onAdd: (row: string) => void;
   onRow: (row: string) => void;
   onPart: (id: string) => void;
 }
 
-export function StoryBoard({ kit, canvas, wiring, editable, running, state, alive, meters, staleMeters, selected, placing, moving, settings, unset, onRow, onPart }: StoryBoardProps) {
-  const choosingRow = editable && (placing !== null || (moving && selected !== null));
-  const what = placing ? kit.parts[placing]?.name : selected ? kit.parts[selected]?.name : "";
+export function StoryBoard(props: StoryBoardProps) {
+  const { kit, canvas, wiring, editable, running, state, alive, meters, staleMeters, selected, moving, settings, unset, kindOf, problems, broke, onAdd, onRow, onPart } = props;
+  const choosingRow = editable && moving && selected !== null;
+  const what = selected ? kit.parts[selected]?.name : "";
 
   function rowState(row: string, filled: boolean): TierState {
     if (!state) return filled ? "idle" : "missing";
@@ -63,11 +72,25 @@ export function StoryBoard({ kit, canvas, wiring, editable, running, state, aliv
 
   function rowView(row: (typeof FLOW_ROWS)[number]) {
     const ids = partsIn(kit, canvas, row.id);
-    const tone = rowState(row.id, ids.length > 0);
+    const broken = broke?.row === row.id && !running;
+    const tone = broken ? "over" : rowState(row.id, ids.length > 0);
     const meter = meters?.[row.id];
+    const issues = running ? [] : (problems[row.id] ?? []);
     return (
       <div className={`rounded-xl border p-3 transition-colors ${rowStyle[tone]}`} data-testid={`tier-${row.id}`} data-state={tone}>
-        <p className="mb-2 font-mono text-[11px] uppercase tracking-widest text-gray-400">{row.label}</p>
+        <div className="mb-2 flex items-center justify-between gap-2">
+          <p className="font-mono text-[11px] uppercase tracking-widest text-gray-400">{row.label}</p>
+          {editable && !choosingRow && (
+            <button
+              type="button"
+              onClick={() => onAdd(row.id)}
+              aria-label={`Add to ${row.label}`}
+              className="rounded-full border border-emerald-300/60 bg-emerald-300/10 px-3 py-1 text-xs font-medium text-emerald-100 active:bg-emerald-300/25"
+            >
+              ＋ Add
+            </button>
+          )}
+        </div>
         <div className="flex flex-wrap gap-2">
           {ids.map((id) => {
             const part = kit.parts[id];
@@ -76,21 +99,25 @@ export function StoryBoard({ kit, canvas, wiring, editable, running, state, aliv
             const loose = Boolean(wiring.loose[id]);
             const needsChoice = (settings[id] ?? []).some((slot) => unset.has(slot.id));
             const down = running && working < count;
+            const kind = kindOf(id);
             return (
               <button
                 key={id}
                 type="button"
                 data-testid={`part-${id}`}
-                aria-label={`${part.name}${count > 1 ? ` ×${count}` : ""}${loose ? ", not working" : ""}`}
+                aria-label={`${part.name}${kind ? ` (${kind.name})` : ""}${count > 1 ? ` ×${count}` : ""}${loose ? ", not working" : ""}`}
                 aria-pressed={selected === id}
                 disabled={!editable || choosingRow}
                 onClick={() => onPart(id)}
-                className={`pop flex items-center gap-1 rounded-lg border px-2 py-1 text-sm ${
+                className={`pop flex items-center gap-1 rounded-lg border px-2 py-1 text-left text-sm ${
                   down ? "border-red-400/60 bg-red-400/20 text-red-100" : loose && !running ? "border-dashed border-amber-300/70 bg-amber-300/5" : "border-transparent bg-white/10"
                 } ${selected === id ? "ring-2 ring-sky-300" : ""}`}
               >
                 <span aria-hidden="true">{down ? "💥" : part.icon}</span>
-                {part.name}
+                <span className="flex flex-col leading-tight">
+                  <span>{part.name}</span>
+                  {kind && <span className="text-[10px] text-sky-200">{kind.name}</span>}
+                </span>
                 {count > 1 && <span className="font-mono text-xs text-sky-200">{down ? `${working}/${count}` : `×${count}`}</span>}
                 {loose && !running && <span aria-hidden="true">⚠️</span>}
                 {needsChoice && (
@@ -105,14 +132,26 @@ export function StoryBoard({ kit, canvas, wiring, editable, running, state, aliv
             <button
               type="button"
               onClick={() => onRow(row.id)}
-              aria-label={`${moving ? `Move ${what} to` : `Put ${what} in`} ${row.label}`}
+              aria-label={`Move ${what} to ${row.label}`}
               className="rounded-lg border border-dashed border-sky-300 bg-sky-300/10 px-2 py-1 text-sm text-sky-100"
             >
-              {moving ? "Move here" : "Put it here"}
+              Move here
             </button>
           )}
-          {ids.length === 0 && !choosingRow && <span className="text-sm text-gray-500">Empty</span>}
+          {ids.length === 0 && !choosingRow && <span className="text-sm text-gray-500">{editable ? "Empty: tap ＋ Add" : "Empty"}</span>}
         </div>
+        {issues.length > 0 && (
+          <ul className="mt-2 flex flex-col gap-1 text-xs text-amber-100" data-testid={`problems-${row.id}`}>
+            {issues.map((issue) => (
+              <li key={issue}>⚠️ {issue}</li>
+            ))}
+          </ul>
+        )}
+        {broken && broke && (
+          <p className="mt-2 rounded-lg bg-red-400/15 p-2 text-xs text-red-100" data-testid={`broke-${row.id}`}>
+            💥 {broke.text}
+          </p>
+        )}
         {meter && (
           <p data-testid={`meter-${row.id}`} className={`mt-2 font-mono text-[11px] ${staleMeters ? "text-gray-400" : "text-gray-100"}`}>
             {staleMeters ? "Last run: " : ""}

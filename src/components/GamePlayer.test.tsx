@@ -28,6 +28,16 @@ afterEach(() => {
 });
 
 const click = (name: string | RegExp) => fireEvent.click(screen.getByRole("button", { name }));
+/** Open the parts picker on one part of the board, add a part, and close it. A part that comes in types adds its first one. */
+const buy = (place: string, part: string, times = 1) => {
+  click(`Add to ${place}`);
+  const dialog = screen.getByRole("dialog", { name: `Add to ${place}` });
+  for (let i = 0; i < times; i++) {
+    const name = new RegExp(`^Add (another )?${part}(: .+)?$`);
+    fireEvent.click(within(dialog).getAllByRole("button", { name })[0]);
+  }
+  click("Done");
+};
 const playOut = () => {
   for (let i = 0; i < 40; i++) act(() => void vi.advanceTimersByTime(200));
 };
@@ -67,9 +77,9 @@ describe("GamePlayer", () => {
 
     // Tapping parts places them on the board and spends coins.
     // The level starts with a load balancer and two servers; the leanest build adds exactly these.
-    for (let i = 0; i < 3; i++) click("Add Server");
-    click("Add Cache");
-    click("Add Read replica");
+    buy("App", "Server", 3);
+    buy("Cache", "Cache");
+    buy("Database", "Read replica");
     expect(screen.getByTestId("coins").textContent).toBe("$160");
     expect(screen.queryByRole("button", { name: "Add L4 load balancer" })).toBeNull();
     expect(screen.getByTestId("tier-app").textContent).toContain("Server");
@@ -121,7 +131,9 @@ describe("GamePlayer", () => {
     click("Run wave 1 ▶");
     playOut();
     expect(screen.getByText("💥 Down at 0:08")).toBeTruthy();
-    expect(screen.getByText(/left 0 capacity/)).toBeTruthy();
+    expect(screen.getAllByText(/left 0 capacity/).length).toBeGreaterThan(0);
+    // The reason also sits on the part of the board that broke.
+    expect(screen.getByTestId(/^broke-/).textContent).toMatch(/left 0 capacity/);
     expect(screen.getByText(/Your release, All at once:/)).toBeTruthy();
     click("Fix it and retry");
     click("Release socket");
@@ -191,8 +203,9 @@ describe("GamePlayer", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
 
     click("Start wave 1 ▶");
+    click("Add to Database");
     click("What is Read replica?");
-    expect(within(screen.getByRole("dialog")).getByRole("heading", { name: "Read replica" })).toBeTruthy();
+    expect(within(screen.getByRole("dialog", { name: "What is it?" })).getByRole("heading", { name: "Read replica" })).toBeTruthy();
     click("Got it");
   });
 
@@ -229,10 +242,7 @@ describe("GamePlayer", () => {
   });
 
   describe("story mode board", () => {
-    const put = (part: string, row: string) => {
-      click(`Add ${part}`);
-      click(`Put ${part} in ${row}`);
-    };
+    const put = (part: string, row: string) => buy(row, part);
     const tapPart = (id: string) => fireEvent.click(screen.getByTestId(`part-${id}`));
     const launchDay = () => {
       put("DNS", "Edge");
@@ -259,9 +269,10 @@ describe("GamePlayer", () => {
       put("DNS", "Database");
       expect(screen.getByTestId("tier-db").contains(screen.getByTestId("part-dns"))).toBe(true);
       expect(screen.getByTestId("coins").textContent).toBe("$440");
-      expect(screen.getByTestId("loose-note").textContent).toMatch(/Not working yet: DNS/);
-      // A part you just put down opens its details.
-      expect(screen.getByText(/it does nothing in Database\. It belongs in Edge\./)).toBeTruthy();
+      expect(screen.getByTestId("loose-note").textContent).toMatch(/1 not working/);
+      // The reason sits on the row the part is in.
+      expect(screen.getByTestId("problems-db").textContent).toMatch(/DNS: it does nothing in Database\. It belongs in Edge\./);
+      tapPart("dns");
       click("Move");
       click("Move DNS to Edge");
       expect(screen.getByTestId("tier-edge").contains(screen.getByTestId("part-dns"))).toBe(true);
@@ -301,6 +312,59 @@ describe("GamePlayer", () => {
       click("Run wave 1 ▶");
       playOut();
       expect(screen.getByText("✅ Wave 1 held!")).toBeTruthy();
+    });
+
+    it("opens a picker on each part of the flow: what works there first, then everything else", () => {
+      render(<GamePlayer level={getLevel("story-1")!} />);
+      click("Start wave 1 ▶");
+      click("Add to Database");
+      const dialog = screen.getByRole("dialog", { name: "Add to Database" });
+      const works = within(dialog).getByText("Works in Database").parentElement!;
+      expect(within(works).getByTestId("pick-db")).toBeTruthy();
+      expect(within(works).queryByTestId("pick-dns")).toBeNull();
+      // A database comes as SQL or NoSQL, each named.
+      for (const name of ["Postgres", "MySQL", "MongoDB", "Cassandra"]) expect(within(dialog).getByRole("button", { name: `Add Database: ${name}` })).toBeTruthy();
+      fireEvent.change(within(dialog).getByRole("searchbox", { name: "Search parts" }), { target: { value: "https" } });
+      expect(within(dialog).getByTestId("pick-tls")).toBeTruthy();
+      expect(within(dialog).queryByTestId("pick-db")).toBeNull();
+      click("Done");
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+
+    it("shows the technology on the part, and lets you change it", () => {
+      render(<GamePlayer level={getLevel("story-1")!} />);
+      click("Start wave 1 ▶");
+      click("Add to Database");
+      click("Add Database: Cassandra");
+      click("Done");
+      expect(screen.getByTestId("part-db").textContent).toContain("Cassandra");
+      tapPart("db");
+      click("Postgres");
+      expect(screen.getByTestId("part-db").textContent).toContain("Postgres");
+    });
+
+    it("pins why a run broke on the part of the flow where it broke", () => {
+      render(<GamePlayer level={getLevel("story-1")!} />);
+      click("Start wave 1 ▶");
+      launchDay();
+      tapPart("db");
+      click("Cassandra");
+      click("Run wave 1 ▶");
+      playOut();
+      expect(screen.getByTestId("broke-db").textContent).toMatch(/Cassandra has no multi-row transactions/);
+      expect(screen.getByTestId("tier-db").getAttribute("data-state")).toBe("over");
+    });
+
+    it("opens every part from the first level in Senior mode", () => {
+      render(<GamePlayer level={getLevel("story-1")!} />);
+      fireEvent.click(screen.getByRole("switch", { name: /Senior mode/ }));
+      click("Start wave 1 ▶");
+      click("Add to Background");
+      const dialog = screen.getByRole("dialog", { name: "Add to Background" });
+      for (const id of ["queue", "scheduler", "bus", "objstore"]) expect(within(dialog).getByTestId(`pick-${id}`)).toBeTruthy();
+      click("Done");
+      click("Add to Background");
+      expect(screen.getByRole("dialog")).toBeTruthy();
     });
 
     it("has the reviewer fail a part that's on the board in the wrong place", () => {

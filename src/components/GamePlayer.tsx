@@ -27,18 +27,23 @@ import {
   canvasSpend,
   carryOver,
   emptyCanvas,
+  homeRow,
   hostingBill,
   moveTo,
   putIn,
   rowLabel,
+  setKind,
+  worksIn,
   salesFor,
   unplace,
   wireBoard,
   type Canvas,
 } from "@/game/canvas";
+import { KIND_OF, kindOn, kindsOf } from "@/game/kinds";
 import { storyKit } from "@/game/story-kit";
 import { RUN_SECONDS, type Board, type Frame, type Run, type Slot, type TierState } from "@/game/types";
 import { saveCanvas, saveSavings, useCarried } from "@/lib/canvas-store";
+import { PartPicker, type PickerPart } from "./PartPicker";
 import { StoryBoard, canCount } from "./StoryBoard";
 import { saveResult, useProgress } from "@/lib/progress";
 import { setSeniorMode, useSeniorMode } from "@/lib/senior";
@@ -161,12 +166,21 @@ interface BoardViewProps {
   staleMeters?: boolean;
   running: boolean;
   picking: string | null;
+  /** Where the last run broke, and why. */
+  broke?: { row: string; text: string };
+  onAdd: (tier: string) => void;
   onRemove: (part: string) => void;
   onPick: (slot: string) => void;
 }
 
+/** The first part of the request path that was over its limit when a run went down. */
+function firstOver(kit: { tiers: { id: string; lane: string }[] }, run: Run): string | undefined {
+  const frame = run.frames[Math.min(run.failedAt ?? RUN_SECONDS - 1, RUN_SECONDS - 1)];
+  return kit.tiers.find((tier) => frame?.state[tier.id] === "over")?.id;
+}
+
 /** The system as tiers you can see: control tiers on top, then users and the request path, with traffic flowing down. */
-function BoardView({ level, board, wave, editable, frame, meters, staleMeters, running, picking, onRemove, onPick }: BoardViewProps) {
+function BoardView({ level, board, wave, editable, frame, meters, staleMeters, running, picking, broke, onAdd, onRemove, onPick }: BoardViewProps) {
   const kit = kitFor(level);
   const open = openSlots(level, wave);
   const offered = new Set([...trayFor(level, wave), ...Object.keys(level.start)]);
@@ -181,10 +195,24 @@ function BoardView({ level, board, wave, editable, frame, meters, staleMeters, r
     const sockets = level.slots.filter((slot) => slot.tier === tierId && open.includes(slot.id));
     const count = (id: string) => (level.start[id] ?? 0) + (board.bought[id] ?? 0);
     const placed = parts.some((part) => count(part.id) > 0) || sockets.some((s) => board.choices[s.id]) || tierId === "data";
-    const state: TierState = frame ? (frame.state[tierId] ?? "idle") : placed ? "idle" : "missing";
+    const broken = broke?.row === tierId && !running;
+    const state: TierState = broken ? "over" : frame ? (frame.state[tierId] ?? "idle") : placed ? "idle" : "missing";
+    const buyable = parts.some((part) => offered.has(part.id) && trayFor(level, wave).includes(part.id));
     return (
       <div className={`rounded-xl border p-3 transition-colors ${stateStyle[state]}`} data-testid={`tier-${tierId}`} data-state={state}>
-        <p className="mb-2 font-mono text-[11px] uppercase tracking-widest text-gray-400">{label}</p>
+        <div className="mb-2 flex items-center justify-between gap-2">
+          <p className="font-mono text-[11px] uppercase tracking-widest text-gray-400">{label}</p>
+          {editable && buyable && (
+            <button
+              type="button"
+              onClick={() => onAdd(tierId)}
+              aria-label={`Add to ${label}`}
+              className="rounded-full border border-emerald-300/60 bg-emerald-300/10 px-3 py-1 text-xs font-medium text-emerald-100 active:bg-emerald-300/25"
+            >
+              ＋ Add
+            </button>
+          )}
+        </div>
         <div className="flex flex-wrap gap-2">
           {tierId === "data" && <span className="rounded-lg bg-white/10 px-2 py-1 text-sm">🗄️ Primary DB</span>}
           {parts.flatMap((part) => {
@@ -240,6 +268,11 @@ function BoardView({ level, board, wave, editable, frame, meters, staleMeters, r
           })}
           {!placed && sockets.length === 0 && <span className="text-sm text-gray-500">Empty</span>}
         </div>
+        {broken && broke && (
+          <p className="mt-2 rounded-lg bg-red-400/15 p-2 text-xs text-red-100" data-testid={`broke-${tierId}`}>
+            💥 {broke.text}
+          </p>
+        )}
         {meters?.[tierId] && (
           <p data-testid={`meter-${tierId}`} className={`mt-2 font-mono text-[11px] ${staleMeters ? "text-gray-400" : "text-gray-100"}`}>
             {staleMeters ? "Last run: " : ""}
@@ -287,7 +320,7 @@ function BoardView({ level, board, wave, editable, frame, meters, staleMeters, r
 
 function TermSheet({ terms, onClose }: { terms: Term[]; onClose: () => void }) {
   return (
-    <div className="fixed inset-0 z-20 flex items-end justify-center bg-black/60 p-3" onClick={onClose}>
+    <div className="fixed inset-0 z-30 flex items-end justify-center bg-black/60 p-3" onClick={onClose}>
       <section
         role="dialog"
         aria-label="What is it?"
@@ -395,13 +428,14 @@ interface NodePanelProps {
   onMore: () => void;
   onLess: () => void;
   onMove: () => void;
+  onKind: (kind: string) => void;
   onPick: (slot: string) => void;
   onExplain: (terms: Term[]) => void;
   onClose: () => void;
 }
 
 /** What you can do with the part you tapped: add or take away copies, move it, make its design decisions. */
-function NodePanel({ id, canvas, loose, left, monthly, moving, slots, board, onMore, onLess, onMove, onPick, onExplain, onClose }: NodePanelProps) {
+function NodePanel({ id, canvas, loose, left, monthly, moving, slots, board, onMore, onLess, onMove, onKind, onPick, onExplain, onClose }: NodePanelProps) {
   const kit = storyKit;
   const part = kit.parts[id];
   const count = canvas.counts[id] ?? 0;
@@ -410,6 +444,9 @@ function NodePanel({ id, canvas, loose, left, monthly, moving, slots, board, onM
   const floor = monthly ? 0 : owned;
   const offLabel = count > owned ? `Take it off ($${part?.cost} back)` : `Take it off (saves $${part?.cost} a month)`;
   const explain = partTerms(part);
+  const kinds = kindsOf(id);
+  const kind = kindOn(canvas.kinds, id);
+  const follows = KIND_OF[id];
   return (
     <section aria-label={`${part.name} details`} className="pop flex flex-col gap-2 rounded-xl border border-sky-300/50 bg-sky-300/5 p-3">
       <div className="flex items-start justify-between gap-2">
@@ -425,6 +462,27 @@ function NodePanel({ id, canvas, loose, left, monthly, moving, slots, board, onM
       <p className="text-xs text-gray-300">{part.blurb}</p>
       <p className="text-xs text-sky-100">Sits in: {rowLabel(canvas.rows?.[id] ?? "")}</p>
       {loose && <p className="text-sm text-amber-200">⚠️ Not working: {loose}</p>}
+      {kinds.length > 0 && (
+        <div className="flex flex-col gap-1" role="group" aria-label={`What the ${part.name.toLowerCase()} runs`}>
+          <p className="text-xs text-gray-400">Runs on:</p>
+          <div className="flex flex-wrap gap-2">
+            {kinds.map((k) => (
+              <button
+                key={k.id}
+                type="button"
+                onClick={() => onKind(k.id)}
+                aria-pressed={kind?.id === k.id}
+                title={k.blurb}
+                className={`rounded-full border px-3 py-1 text-xs ${kind?.id === k.id ? "border-sky-300 bg-sky-300/15 text-sky-50" : "border-white/15 bg-white/5 text-gray-200"}`}
+              >
+                {k.name}
+              </button>
+            ))}
+          </div>
+          {kind && <p className="text-xs text-gray-300">{kind.blurb}</p>}
+        </div>
+      )}
+      {follows && kind && <p className="text-xs text-gray-300">Runs {kind.name}, like your {storyKit.parts[follows].name.toLowerCase()}.</p>}
       {slots.map((slot) => {
         const option = board.choices[slot.id] ? slot.options.find((o) => o.id === board.choices[slot.id]) : undefined;
         return (
@@ -478,7 +536,7 @@ export function GamePlayer({ level, next }: { level: GameLevel; next?: NextLevel
   const [board, setBoard] = useState<Board>(() => boardFor(level));
   const [opening, setOpening] = useState<Canvas | undefined>(() => startCanvas(level));
   const [selected, setSelected] = useState<string | null>(null);
-  const [placing, setPlacing] = useState<string | null>(null);
+  const [adding, setAdding] = useState<string | null>(null);
   const [moving, setMoving] = useState(false);
   const [picking, setPicking] = useState<string | null>(null);
   const [runPhase, setRunPhase] = useState<RunPhase>("build");
@@ -556,7 +614,20 @@ export function GamePlayer({ level, next }: { level: GameLevel; next?: NextLevel
   const openHere = level.slots.filter((slot) => openSlots(level, wave).includes(slot.id));
   const settingsByPart: Record<string, Slot[]> = {};
   for (const slot of openHere) (settingsByPart[SLOT_HOST[slot.id]] ??= []).push(slot);
-  const tray = story ? storyTray(level.number) : { parts: trayFor(level, wave), fresh: [] as string[] };
+  // Senior mode opens every part from the first level: you know what a queue or object storage is for.
+  const tray = story
+    ? senior
+      ? { parts: Object.keys(storyKit.parts), fresh: storyTray(level.number).fresh }
+      : storyTray(level.number)
+    : { parts: trayFor(level, wave), fresh: level.waves[wave]?.adds ?? [] };
+  const kindOf = (part: string) => (story && canvas ? kindOn(canvas.kinds, part) : undefined);
+  // Parts that do nothing where they sit, with why, on the row they sit in.
+  const problems: Record<string, string[]> = {};
+  if (canvas && wiring)
+    for (const id of loose) (problems[canvas.rows?.[id] ?? homeRow(id)] ??= []).push(`${kit.parts[id].name}: ${wiring.loose[id]}`);
+  // Where the last run broke, pinned on that part of the board. Senior mode shows only the numbers.
+  const brokeRow = run && !run.passed && runPhase !== "running" && !senior ? (run.where ?? firstOver(kit, run)) : undefined;
+  const broke = brokeRow && run?.cause ? { row: brokeRow, text: run.cause } : undefined;
   const failedAt = run?.failedAt !== undefined ? `0:${String(run.failedAt).padStart(2, "0")}` : "";
   const quizRight = answers.filter((a, i) => a !== null && level.quiz[i].options[a].correct).length;
   const quizDone = answers.every((a) => a !== null);
@@ -584,25 +655,8 @@ export function GamePlayer({ level, next }: { level: GameLevel; next?: NextLevel
     });
   }
 
-  function tapTray(part: string) {
-    setMoving(false);
-    if ((canvas?.counts[part] ?? 0) > 0) {
-      if (canCount(part)) edit((c) => putIn(c, part));
-      setSelected(part);
-      setPlacing(null);
-    } else {
-      setSelected(null);
-      setPlacing((p) => (p === part ? null : part));
-    }
-  }
-
   function tapRow(row: string) {
-    if (placing) {
-      const part = placing;
-      edit((c) => putIn(c, part, row));
-      setSelected(part);
-      setPlacing(null);
-    } else if (moving && selected) {
+    if (moving && selected) {
       const part = selected;
       edit((c) => moveTo(c, part, row));
       setMoving(false);
@@ -611,8 +665,43 @@ export function GamePlayer({ level, next }: { level: GameLevel; next?: NextLevel
 
   function tapPart(id: string) {
     setMoving(false);
-    setPlacing(null);
     setSelected((s) => (s === id ? null : id));
+  }
+
+  /** Open the picker for one part of the board. */
+  function openPicker(place: string) {
+    setMoving(false);
+    setSelected(null);
+    setPicking(null);
+    setAdding(place);
+  }
+
+  /** Add a part from the picker to the place it was opened for. */
+  function addPart(part: string, kind?: string) {
+    if (!adding) return;
+    const row = adding;
+    if (canvas) edit((c) => putIn(c, part, row, kind));
+    else add(part);
+  }
+
+  /** What the picker offers for one place: what works there first, then, in story mode, everything else. */
+  function pickerParts(place: string): PickerPart[] {
+    const ids = story ? tray.parts : tray.parts.filter((id) => kit.parts[id]?.tier === place);
+    return ids
+      .filter((id, i) => ids.indexOf(id) === i && kit.parts[id])
+      .map((id) => {
+        const count = canvas ? (canvas.counts[id] ?? 0) : (level.start[id] ?? 0) + (board.bought[id] ?? 0);
+        const at = canvas?.rows?.[id] ?? homeRow(id);
+        return {
+          id,
+          fits: story ? worksIn(id).includes(place) : true,
+          count,
+          full: story && count > 0 && !canCount(id),
+          fresh: tray.fresh.includes(id),
+          ...(story && count > 0 && at !== place ? { elsewhere: rowLabel(at) } : {}),
+        };
+      })
+      .sort((a, b) => Number(b.fits) - Number(a.fits));
   }
 
   function add(part: string) {
@@ -688,7 +777,7 @@ export function GamePlayer({ level, next }: { level: GameLevel; next?: NextLevel
     setWave(0);
     setBoard(boardFor(level, opening));
     setSelected(null);
-    setPlacing(null);
+    setAdding(null);
     setMoving(false);
     setRun(null);
     setRunPhase("build");
@@ -740,7 +829,7 @@ export function GamePlayer({ level, next }: { level: GameLevel; next?: NextLevel
                 ? carried
                   ? "Your system from the last level is on the board. Grow it to fit this month. "
                   : "Your board starts empty, so build up the system this level needs first. "
-                : "Your board starts empty. Tap a part, then the place in the flow where it goes, from the edge where customers arrive down to the database. A part only works where it belongs. "}
+                : "Your board starts empty. Tap ＋ Add on a part of the flow, from the edge where customers arrive down to the database, and pick what goes there and the technology it runs, like Postgres or Nginx. A part only works where it belongs. "}
               {level.musts.length > 0
                 ? `A senior reviewer fails the design on the spot without: ${level.musts.map((id) => kit.parts[id]?.name ?? id).join(", ")}.`
                 : "A senior reviewer still checks every design before it ships."}
@@ -785,7 +874,9 @@ export function GamePlayer({ level, next }: { level: GameLevel; next?: NextLevel
           >
             <span>
               <span className="font-medium">🎓 Senior mode</span>
-              <span className="block text-xs text-gray-400">Budget is par plus 10%, and failures show only the numbers, not the reasons.</span>
+              <span className="block text-xs text-gray-400">
+                {story ? "Every part is open from the start. " : ""}Budget is par plus 10%, and failures show only the numbers, not the reasons.
+              </span>
             </span>
             <span className="font-mono text-xs">{senior ? "On" : "Off"}</span>
           </button>
@@ -870,22 +961,17 @@ export function GamePlayer({ level, next }: { level: GameLevel; next?: NextLevel
                 meters={boardMeters(frame?.meters ?? lastFrame?.meters)}
                 staleMeters={!frame && Boolean(lastFrame)}
                 selected={selected}
-                placing={placing}
                 moving={moving}
                 settings={settingsByPart}
                 unset={new Set(missing)}
+                kindOf={kindOf}
+                problems={problems}
+                broke={broke}
+                onAdd={openPicker}
                 onRow={tapRow}
                 onPart={tapPart}
               />
-              {editable && placing && (
-                <p className="rounded-xl border border-sky-300/50 bg-sky-300/5 p-3 text-sm text-sky-100" role="status">
-                  Where does the {kit.parts[placing].name.toLowerCase()} go? Tap “Put it here” in that part of the flow.{" "}
-                  <button type="button" onClick={() => setPlacing(null)} className="underline underline-offset-2">
-                    Cancel
-                  </button>
-                </p>
-              )}
-              {editable && selected && !placing && (
+              {editable && selected && (
                 <NodePanel
                   id={selected}
                   canvas={canvas}
@@ -901,6 +987,7 @@ export function GamePlayer({ level, next }: { level: GameLevel; next?: NextLevel
                     edit((c) => unplace(c, selected));
                   }}
                   onMove={() => setMoving((m) => !m)}
+                  onKind={(kind) => edit((c) => setKind(c, selected, kind))}
                   onPick={(slot) => setPicking((p) => (p === slot ? null : slot))}
                   onExplain={setSheet}
                   onClose={() => {
@@ -947,11 +1034,26 @@ export function GamePlayer({ level, next }: { level: GameLevel; next?: NextLevel
             staleMeters={!frame && Boolean(lastFrame)}
             running={runPhase === "running"}
             picking={picking}
+            broke={broke}
+            onAdd={openPicker}
             onRemove={remove}
             onPick={(slot) => setPicking((p) => (p === slot ? null : slot))}
           />
           )}
 
+          {editable && adding && (
+            <PartPicker
+              kit={kit}
+              place={story ? rowLabel(adding) : (kit.tiers.find((t) => t.id === adding)?.label ?? adding)}
+              parts={pickerParts(adding)}
+              left={left}
+              withKinds={story}
+              kindOf={(part) => kindOf(part)}
+              onAdd={addPart}
+              onExplain={setSheet}
+              onClose={() => setAdding(null)}
+            />
+          )}
           {editable && pickingSlot && (
             <SocketPicker
               slot={pickingSlot}
@@ -966,51 +1068,25 @@ export function GamePlayer({ level, next }: { level: GameLevel; next?: NextLevel
 
           {editable && (
             <>
-              <section aria-label="Parts" className="flex flex-col gap-2">
-                <h2 className="text-sm font-medium uppercase tracking-widest text-gray-400">{story ? "Parts: tap one, then where it goes" : "Tap to place"}</h2>
-                <div className="grid grid-cols-2 gap-2">
-                  {tray.parts.map((id) => {
-                    const part = kit.parts[id];
-                    const explain = partTerms(part);
-                    const onIt = (canvas?.counts[id] ?? 0) > 0;
-                    const full = story && onIt && !canCount(id);
-                    return (
-                      <div key={id} className="flex flex-col">
-                        <button
-                          type="button"
-                          disabled={full || part.cost > left}
-                          onClick={() => (story ? tapTray(id) : add(id))}
-                          aria-label={story && onIt ? (full ? `${part.name} is on the board` : `Add another ${part.name}`) : `Add ${part.name}`}
-                          aria-pressed={story ? placing === id : undefined}
-                          className={`flex flex-col rounded-xl border p-3 text-left active:bg-white/15 disabled:opacity-40 ${
-                            placing === id ? "border-sky-300 bg-sky-300/15" : "border-white/15 bg-white/5"
-                          }`}
-                        >
-                          <span className="flex justify-between gap-2">
-                            <span className="font-medium">
-                              <span aria-hidden="true">{part.icon} </span>
-                              {part.name}
-                            </span>
-                            <span className="font-mono text-sm text-amber-200">{full ? "placed" : `$${part.cost}`}</span>
-                          </span>
-                          {tray.fresh.includes(id) && <span className="mt-1 self-start rounded bg-amber-300 px-1 text-[10px] font-semibold text-gray-950">NEW</span>}
-                          <span className="mt-1 text-xs text-gray-400">{part.blurb}</span>
-                        </button>
-                        {explain.length > 0 && (
-                          <button
-                            type="button"
-                            onClick={() => setSheet(explain)}
-                            aria-label={`What is ${part.name}?`}
-                            className="self-start px-1 py-1 text-xs text-sky-200 underline underline-offset-2"
-                          >
-                            ⓘ What is it?
-                          </button>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
-              </section>
+              {tray.fresh.length > 0 && (
+                <section aria-label="New parts" className="flex flex-col gap-2">
+                  <h2 className="text-sm font-medium uppercase tracking-widest text-gray-400">New {story ? "this level" : "this wave"}</h2>
+                  <div className="flex flex-wrap gap-2">
+                    {tray.fresh.filter((id) => kit.parts[id]).map((id) => (
+                      <button
+                        key={id}
+                        type="button"
+                        onClick={() => openPicker(story ? homeRow(id) : kit.parts[id].tier)}
+                        aria-label={`Find ${kit.parts[id].name}`}
+                        className="flex items-center gap-1 rounded-full border border-amber-300/50 bg-amber-300/10 px-3 py-1 text-xs text-amber-100"
+                      >
+                        <span aria-hidden="true">{kit.parts[id].icon}</span>
+                        {kit.parts[id].name}
+                      </button>
+                    ))}
+                  </div>
+                </section>
+              )}
               {!senior && (
                 <section aria-label="Clues" className="flex flex-col gap-2">
                   {levelClues.slice(0, clues).map((clue, i) => (
@@ -1026,16 +1102,22 @@ export function GamePlayer({ level, next }: { level: GameLevel; next?: NextLevel
                   )}
                 </section>
               )}
-              {loose.length > 0 && (
-                <p className="rounded-xl border border-amber-300/50 bg-amber-300/5 p-3 text-sm text-amber-100" data-testid="loose-note">
-                  ⚠️ Not working yet: {loose.map((id) => kit.parts[id].name).join(", ")}. Tap a part to see why.
-                </p>
-              )}
-              <button type="button" className={primary} disabled={missing.length > 0} onClick={startRun}>
-                {missing.length > 0
-                  ? `Fill the ${lowerFirst(level.slots.find((s) => s.id === missing[0])?.label ?? "")} socket first`
-                  : `Run wave ${wave + 1} ▶`}
-              </button>
+              <div className="sticky bottom-2 z-10 flex items-center gap-3 rounded-2xl border border-white/15 bg-gray-950/95 p-2 shadow-lg backdrop-blur">
+                <div className="flex flex-col px-2 font-mono">
+                  <span className="text-[10px] uppercase text-gray-400">{story ? "Cash" : "Coins"}</span>
+                  <span className={`text-sm ${left < 0 ? "text-red-200" : "text-amber-200"}`}>${left}</span>
+                </div>
+                {loose.length > 0 && (
+                  <span className="text-xs text-amber-200" data-testid="loose-note">
+                    ⚠️ {loose.length} not working
+                  </span>
+                )}
+                <button type="button" className={`${primary} flex-1`} disabled={missing.length > 0} onClick={startRun}>
+                  {missing.length > 0
+                    ? `Fill the ${lowerFirst(level.slots.find((s) => s.id === missing[0])?.label ?? "")} socket first`
+                    : `Run wave ${wave + 1} ▶`}
+                </button>
+              </div>
             </>
           )}
 
