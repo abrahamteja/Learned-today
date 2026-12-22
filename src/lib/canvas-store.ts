@@ -36,7 +36,8 @@ export function loadCanvas(levelId: string): Canvas | null {
     const data = JSON.parse(raw) as Partial<Canvas>;
     if (!isCounts(data.cells) || !isCounts(data.counts) || !isCounts(data.owned) || !isRows(data.rows)) return null;
     if (!Array.isArray(data.links) || !data.links.every((link) => typeof link === "string" && link.includes(">"))) return null;
-    return { cells: data.cells, counts: data.counts, owned: data.owned, links: data.links, rows: data.rows };
+    const kinds = isRows(data.kinds) ? { kinds: data.kinds } : {};
+    return { cells: data.cells, counts: data.counts, owned: data.owned, links: data.links, rows: data.rows, ...kinds };
   } catch {
     return null;
   }

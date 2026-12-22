@@ -12,7 +12,7 @@ import type { StoryKit } from "./story";
 export const USERS = "users";
 
 export const COLS = 4;
-export const ROWS = 9;
+export const ROWS = 10;
 /** Where the customers sit: the top row, second column. */
 export const USERS_CELL = 1;
 
@@ -27,6 +27,8 @@ export interface Canvas {
   links: string[];
   /** Where in the flow you put each part, by part id: a FLOW_ROWS id. */
   rows?: Record<string, string>;
+  /** The technology each part runs as, by part id: a kinds.ts id, like "postgres". Unset means the default. */
+  kinds?: Record<string, string>;
   /** What a build like the last level's would have cost, when you start this level without it. Counts as already spent. */
   credit?: number;
 }
@@ -73,6 +75,8 @@ const WORKS_IN: Record<string, string[]> = {
   svcdb: ["db"],
   backups: ["db"],
   warehouse: ["db", "jobs"],
+  objstore: ["db", "jobs"],
+  scheduler: ["jobs"],
   queue: ["jobs"],
   bus: ["jobs"],
   worker: ["jobs"],
@@ -134,6 +138,8 @@ export const RULES: Record<string, Rule> = {
   bus: { from: SERVICES, to: ["worker"] },
   worker: { from: ["queue", "bus"] },
   warehouse: { from: ["db", "replica"] },
+  objstore: { from: [...SERVICES, "scheduler", "worker"] },
+  scheduler: { from: ["db", "replica"] },
   events: { from: SERVICES },
   backups: { from: ["db"] },
   tls: { to: ["cdn", "waf", "limiter", "lb", "gateway", "server"] },
@@ -253,6 +259,7 @@ const HOME: string[][] = [
   ["backups", "warehouse", "svcdb", "events"],
   ["logs", "metrics", "alerts", "tracing"],
   ["oncall", "status", "mesh", "warm"],
+  ["objstore", "scheduler"],
 ];
 
 /** The cell a part sits in on a clean build. */
@@ -307,6 +314,9 @@ export function cleanCanvas(counts: Record<string, number>): Canvas {
   link("db", "replica");
   link("db", "standby");
   link("db", "warehouse");
+  link("db", "scheduler");
+  link("scheduler", "objstore");
+  link("server", "objstore");
   link("db", "backups");
   link("server", "queue");
   link("queue", "worker");
@@ -387,7 +397,7 @@ export function unplace(canvas: Canvas, id: string): Canvas {
 
 /** The same canvas, with everything on it now owned: how the next level starts. */
 export function carryOver(canvas: Canvas): Canvas {
-  return { ...canvas, owned: { ...canvas.counts }, links: [...canvas.links], rows: { ...canvas.rows }, credit: 0 };
+  return { ...canvas, owned: { ...canvas.counts }, links: [...canvas.links], rows: { ...canvas.rows }, kinds: { ...canvas.kinds }, credit: 0 };
 }
 
 /** The part each story design decision belongs to, by socket id. Its gear shows on that part. */
@@ -435,12 +445,18 @@ export function wireBoard(kit: StoryKit, canvas: Canvas): Wiring {
   return { ...wiring, loose: { ...wiring.loose, ...wrong } };
 }
 
-/** Put a part into a part of the flow, or add a copy where it already is. */
-export function putIn(canvas: Canvas, id: string, row?: string): Canvas {
+/** Put a part into a part of the flow, or add a copy where it already is. A kind sets the technology it runs as. */
+export function putIn(canvas: Canvas, id: string, row?: string, kind?: string): Canvas {
   const count = canvas.counts[id] ?? 0;
-  if (count > 0 && !COUNTABLE.includes(id)) return canvas;
+  if (count > 0 && !COUNTABLE.includes(id)) return kind ? setKind(canvas, id, kind) : canvas;
   const at = count > 0 ? (canvas.rows?.[id] ?? homeRow(id)) : (row ?? homeRow(id));
-  return { ...canvas, counts: { ...canvas.counts, [id]: count + 1 }, rows: { ...canvas.rows, [id]: at } };
+  const next = { ...canvas, counts: { ...canvas.counts, [id]: count + 1 }, rows: { ...canvas.rows, [id]: at } };
+  return kind ? setKind(next, id, kind) : next;
+}
+
+/** Choose the technology a part runs as. Every copy of it changes. */
+export function setKind(canvas: Canvas, id: string, kind: string): Canvas {
+  return { ...canvas, kinds: { ...canvas.kinds, [id]: kind } };
 }
 
 /** Move a part, every copy of it, to another part of the flow. */

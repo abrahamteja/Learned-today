@@ -5,7 +5,7 @@ import type { GameLevel } from "@/game/level";
 
 const steps = [
   { title: "Read the problem", body: "See what changed, what's at stake and this month's cash from sales." },
-  { title: "Build the flow", body: "Start empty. Put each part where it goes, from the edge to the database. It only works in the right place." },
+  { title: "Build the flow", body: "Start empty. Tap ＋ Add on each part of the flow and pick what goes there, down to Postgres or Nginx. It only works in the right place." },
   { title: "Survive the waves", body: "Traffic, attackers, crashes and bad deploys hit your system. Watch it hold or break." },
   { title: "Pass the review", body: "Forget security, logs or alerts and the reviewer fails you. Then three quick questions." },
 ];

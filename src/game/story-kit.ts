@@ -23,6 +23,7 @@ const parts: StoryPart[] = [
   // Data
   { id: "backups", name: "Backups", tier: "keep", cost: 30, icon: "💾", blurb: "Copies the database every hour, kept somewhere else", review: "there are no backups. One bad command and every order is gone." },
   { id: "events", name: "Analytics events", tier: "keep", cost: 30, icon: "📈", blurb: "Records what customers view and buy, for the business", review: "the business can't tell what sells. Record analytics events." },
+  { id: "objstore", name: "Object storage", tier: "keep", cost: 20, icon: "🪣", blurb: "S3-style storage for files: photos, exports and backups, by the billion" },
   { id: "warehouse", name: "Warehouse", tier: "keep", cost: 120, icon: "🏬", blurb: "A separate database for reports, kept fresh from production" },
   // Edge
   { id: "dns", name: "DNS", tier: "edge", cost: 10, icon: "🧭", blurb: "Turns rootcart.shop into your server's address" },
@@ -50,6 +51,7 @@ const parts: StoryPart[] = [
   // Background work
   { id: "queue", name: "Job queue", tier: "jobs", cost: 50, icon: "📬", blurb: "Holds slow work like emails until a worker is free" },
   { id: "worker", name: "Worker", tier: "jobs", cost: 60, icon: "👷", blurb: "Does queued jobs: 500 a second" },
+  { id: "scheduler", name: "Workflow scheduler", tier: "jobs", cost: 40, icon: "🗓️", blurb: "Runs DAGs: jobs in order, on a schedule, retried when one fails" },
   { id: "bus", name: "Event bus", tier: "jobs", cost: 100, icon: "🪵", blurb: "Kafka: one event, read by every service that cares" },
 ];
 

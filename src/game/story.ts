@@ -1,4 +1,5 @@
-import type { Wiring } from "./canvas";
+import { homeRow, SERVICES, SLOT_HOST, type Wiring } from "./canvas";
+import { kindOn, L4_ONLY, NO_TRANSACTIONS } from "./kinds";
 import type { Board, Frame, Gauge, Kit, Run, Slot, TierState } from "./types";
 import { RUN_SECONDS } from "./types";
 
@@ -159,6 +160,30 @@ export function reviewNote(kit: StoryKit, id: string, wiring?: Wiring): string {
   return `Reviewer: ${kit.review[id]}`;
 }
 
+/**
+ * What a reviewer rejects about the technology a part runs as, before anything runs. Rootcart charges
+ * a card and saves the order together, so its main database needs transactions. And once requests
+ * are routed to services by URL, something has to read the URL.
+ */
+export function kindVetoes(level: StoryLevelInput, board: Board, alive: Record<string, number>): { part: string; text: string }[] {
+  const kinds = board.canvas?.kinds;
+  const out: { part: string; text: string }[] = [];
+  const db = kindOn(kinds, "db");
+  if (alive.db > 0 && db && NO_TRANSACTIONS.includes(db.id))
+    out.push({
+      part: "db",
+      text: `Reviewer: checkout charges a card and saves the order in one transaction. ${db.name} has no multi-row transactions, so a failed write leaves a charge with no order. Keep orders in a SQL database like Postgres.`,
+    });
+  const lb = kindOn(kinds, "lb");
+  const routed = (level.spec.services ?? []).some((service) => alive[service.part] > 0);
+  if (alive.lb > 0 && !(alive.gateway > 0) && routed && lb && L4_ONLY.includes(lb.id))
+    out.push({
+      part: "lb",
+      text: `Reviewer: an ${lb.name} works at L4 and only sees addresses and ports, so it can't send checkout requests to the payments service. Use an L7 balancer like Nginx or an ALB, or add an API gateway.`,
+    });
+  return out;
+}
+
 /** Play a board through one wave, second by second. With a wiring, only wired parts work. Pure. */
 export function runStory(kit: StoryKit, level: StoryLevelInput, board: Board, open: string[], events: StoryEvent[], wiring?: Wiring): Run {
   const { spec } = level;
@@ -170,16 +195,23 @@ export function runStory(kit: StoryKit, level: StoryLevelInput, board: Board, op
   const absorbed = new Set<string>();
   const chosen = level.slots
     .filter((slot) => open.includes(slot.id))
-    .map((slot) => slot.options.find((o) => o.id === board.choices[slot.id])?.mod);
-  for (const choice of [spec.carried, ...chosen]) {
+    .map((slot) => ({ slot: slot.id, mod: slot.options.find((o) => o.id === board.choices[slot.id])?.mod }));
+  const rowOf = (part: string) => board.canvas?.rows?.[part] ?? homeRow(part);
+  // Where the run's first design flaw shows on the board: the part its decision belongs to.
+  let flawRow: string | undefined;
+  for (const { slot, mod: choice } of [{ slot: "", mod: spec.carried }, ...chosen]) {
     if (!choice) continue;
     const { gate, stops, absorbs, needs, ...rest } = choice;
     const absent = [needs ?? []].flat().find((id) => alive[id] <= 0);
     if (absent) {
       const name = kit.parts[absent].name.toLowerCase();
-      mod.flaw ??= `Your design needs ${/^[aeiou]/.test(name) ? "an" : "a"} ${name}, but there isn't one on the board.`;
+      if (!mod.flaw) {
+        mod.flaw = `Your design needs ${/^[aeiou]/.test(name) ? "an" : "a"} ${name}, but there isn't one on the board.`;
+        flawRow = rowOf(absent);
+      }
       continue;
     }
+    if (rest.flaw && !mod.flaw && SLOT_HOST[slot]) flawRow = rowOf(SLOT_HOST[slot]);
     Object.assign(mod, rest);
     if (gate) gates.push({ tags: gate, stops });
     for (const target of absorbs ?? []) absorbed.add(target);
@@ -199,6 +231,7 @@ export function runStory(kit: StoryKit, level: StoryLevelInput, board: Board, op
   const budget = ((100 - spec.sloPct) / 100) * RUN_SECONDS;
   const flawAt = mod.flaw ? Math.min(...events.map((event) => event.at), RUN_SECONDS) : RUN_SECONDS;
   const missing = missingMusts(kit, level, board, wiring);
+  const vetoes = kindVetoes(level, board, alive);
   const staticShare = spec.staticShare ?? 0;
   const dbPerRequest = mod.dbPerRequest ?? spec.dbPerRequest;
   const baseHit = mod.cacheHit ?? spec.cacheHit ?? 0;
@@ -224,6 +257,7 @@ export function runStory(kit: StoryKit, level: StoryLevelInput, board: Board, op
   let used = 0;
   let failedAt: number | undefined;
   let firstCause: string | undefined;
+  let failedRow: string | undefined;
   const frames: Frame[] = [];
 
   for (let second = 0; second < RUN_SECONDS; second++) {
@@ -303,6 +337,11 @@ export function runStory(kit: StoryKit, level: StoryLevelInput, board: Board, op
     const abuseIn = limited ? 0 : abuse;
 
     const notes: string[] = [];
+    const noteRows: string[] = [];
+    const say = (row: string, text: string) => {
+      notes.push(text);
+      noteRows.push(row);
+    };
     let appDemand = 0;
     const meters: Record<string, string> = {};
     const load: Record<string, number> = {};
@@ -311,7 +350,7 @@ export function runStory(kit: StoryKit, level: StoryLevelInput, board: Board, op
     const regionDown = second >= regionDownAt && second < regionBackAt;
     if (regionDown) {
       failed = demand;
-      notes.push(
+      say("edge", 
         alive.region > 0
           ? "Your second region is up, but without DNS failover nobody is sent there."
           : "Your only region is down, and every request goes nowhere.",
@@ -334,7 +373,7 @@ export function runStory(kit: StoryKit, level: StoryLevelInput, board: Board, op
           : `${n(entryLoad)} / ${n(entryCap)} req/s` + (abuse > 0 && limited ? ` · ${n(abuse)} turned away` : "");
       if (entryCap > 0 && entryLoad > entryCap) {
         failed += entryLoad - entryCap;
-        notes.push(`The front door is overloaded: ${n(entryLoad)} requests a second for ${n(entryCap)}.`);
+        say("entry", `The front door is overloaded: ${n(entryLoad)} requests a second for ${n(entryCap)}.`);
       }
 
       // Jobs: to workers through the queue, or done inline by the app.
@@ -351,7 +390,7 @@ export function runStory(kit: StoryKit, level: StoryLevelInput, board: Board, op
         meters.jobs = `${n(jobs)} / ${n(workerCap)} jobs/s` + (backlog > 1 ? ` · ${n(backlog)} waiting` : "");
         if (emailDown) meters.jobs += " · email is down, jobs wait";
         if (spec.maxLagS !== undefined && lag > spec.maxLagS && !emailDown)
-          notes.push(`Workers can't keep up: jobs are ${Math.round(lag)} seconds late. The goal is ${spec.maxLagS}.`);
+          say("jobs", `Workers can't keep up: jobs are ${Math.round(lag)} seconds late. The goal is ${spec.maxLagS}.`);
       } else if (jobs > 0) {
         meters.jobs = alive.queue > 0 ? "A queue with no workers" : `${n(jobs)} jobs/s done inline by the app`;
       }
@@ -388,16 +427,16 @@ export function runStory(kit: StoryKit, level: StoryLevelInput, board: Board, op
         failed += appFailed;
         if (stuck) {
           const slow = outages.find((o) => o.slow && !absorbed.has(o.target));
-          notes.push(`Every server is stuck waiting on ${slow?.target ?? "a slow service"}, so they can only take ${n(appCap)} requests a second.`);
+          say("app", `Every server is stuck waiting on ${slow?.target ?? "a slow service"}, so they can only take ${n(appCap)} requests a second.`);
         } else if (direct && alive.server > 1)
-          notes.push(`With no load balancer, all ${n(dynamic)} requests a second go to one server. The others sit idle.`);
+          say("app", `With no load balancer, all ${n(dynamic)} requests a second go to one server. The others sit idle.`);
         else if (!cdn && staticReqs > 0 && appWork - staticReqs <= appCap)
-          notes.push(`Your servers spend ${n(staticReqs)} requests a second sending plant photos, and run out of room.`);
+          say("app", `Your servers spend ${n(staticReqs)} requests a second sending plant photos, and run out of room.`);
         else if (abuseIn > 0 && appWork - abuseIn <= appCap)
-          notes.push(`Scrapers send ${n(abuseIn)} requests a second and nothing turns them away, so customers can't get in.`);
+          say("app", `Scrapers send ${n(abuseIn)} requests a second and nothing turns them away, so customers can't get in.`);
         else if (inlineWork > 0 && appWork - inlineWork <= appCap)
-          notes.push(`Servers send emails while customers wait. That doubles the work on ${n(jobs)} requests a second.`);
-        else notes.push(`Servers are overloaded: ${n(appWork)} requests a second for ${n(appCap)} of room on the app.`);
+          say("app", `Servers send emails while customers wait. That doubles the work on ${n(jobs)} requests a second.`);
+        else say("app", `Servers are overloaded: ${n(appWork)} requests a second for ${n(appCap)} of room on the app.`);
       }
 
       // Dependencies that fail outright: requests that need them fail, unless the work can wait.
@@ -405,7 +444,7 @@ export function runStory(kit: StoryKit, level: StoryLevelInput, board: Board, op
         if (o.slow || absorbed.has(o.target) || second < o.at || (o.until !== undefined && second >= o.until)) continue;
         if (o.target === "email" && queued) continue;
         failed += dynamic * o.share;
-        notes.push(`${o.target[0].toUpperCase()}${o.target.slice(1)} is down, and ${pct(o.share)} of requests wait on it and fail.`);
+        say("app", `${o.target[0].toUpperCase()}${o.target.slice(1)} is down, and ${pct(o.share)} of requests wait on it and fail.`);
       }
 
       // Cache, then the database.
@@ -441,7 +480,7 @@ export function runStory(kit: StoryKit, level: StoryLevelInput, board: Board, op
       if (dynamic > 0) {
         if (dbCap === 0) {
           failed += dynamic;
-          notes.push(
+          say("db", 
             dbBackAt < Infinity
               ? "The primary database died. The standby is taking over."
               : "The database died, and nothing can take its place.",
@@ -453,13 +492,13 @@ export function runStory(kit: StoryKit, level: StoryLevelInput, board: Board, op
           if (share > 0.0005) {
             failed += dynamic * share;
             if (writeOver > 0 && writeOver >= over)
-              notes.push(`${pct(hot)} of writes land on one shard, which takes ${n(DB_QPS)} a second.`);
+              say("db", `${pct(hot)} of writes land on one shard, which takes ${n(DB_QPS)} a second.`);
             else if (reportLoad > 0)
-              notes.push(`Reports run on the live database: ${n(reportLoad)} heavy queries a second on top of customers.`);
+              say("db", `Reports run on the live database: ${n(reportLoad)} heavy queries a second on top of customers.`);
             else if (warm < 1 && alive.cache > 0)
-              notes.push(`The cache restarted empty, so ${n(misses)} reads a second hit the database.`);
+              say("db", `The cache restarted empty, so ${n(misses)} reads a second hit the database.`);
             else
-              notes.push(`The database is overloaded: ${n(primaryLoad)} queries a second for ${n(dbCap)}.`);
+              say("db", `The database is overloaded: ${n(primaryLoad)} queries a second for ${n(dbCap)}.`);
           }
         }
       }
@@ -471,7 +510,7 @@ export function runStory(kit: StoryKit, level: StoryLevelInput, board: Board, op
         const service = services.find((s) => s.part === change.service);
         const scope = service && alive[service.part] > 0 ? service.share : 1;
         failed += dynamic * exposed * scope;
-        notes.push(
+        say("app", 
           scope < 1
             ? `A bad ${kit.parts[change.service!].name.toLowerCase()} deploy fails ${pct(exposed * scope)} of requests. The rest of the site is fine.`
             : `A bad deploy fails ${pct(exposed)} of requests, and nobody has rolled it back yet.`,
@@ -495,15 +534,31 @@ export function runStory(kit: StoryKit, level: StoryLevelInput, board: Board, op
 
     let cause: string | undefined;
     if (failedAt === undefined) {
-      if (wiring?.broken) cause = wiring.broken;
-      else if (missing.length > 0) cause = reviewNote(kit, missing[0], wiring);
-      else if (mod.flaw && second >= flawAt) cause = mod.flaw;
-      else if (breach && second >= breach.at) cause = breach.text;
-      else if (used > budget + 1e-9) cause = notes[0] ?? "The error budget ran out.";
-      else if (spec.maxLagS !== undefined && notes.some((note) => note.startsWith("Workers"))) cause = notes.find((note) => note.startsWith("Workers"));
+      let row: string | undefined;
+      if (wiring?.broken) {
+        cause = wiring.broken;
+        row = !(alive.dns > 0) ? "edge" : SERVICES.some((id) => alive[id] > 0) ? "db" : "app";
+      } else if (missing.length > 0) {
+        cause = reviewNote(kit, missing[0], wiring);
+        row = rowOf(missing[0]);
+      } else if (vetoes.length > 0) {
+        cause = vetoes[0].text;
+        row = rowOf(vetoes[0].part);
+      } else if (mod.flaw && second >= flawAt) {
+        cause = mod.flaw;
+        row = flawRow;
+      } else if (breach && second >= breach.at) cause = breach.text;
+      else if (used > budget + 1e-9) {
+        cause = notes[0] ?? "The error budget ran out.";
+        row = noteRows[0];
+      } else if (spec.maxLagS !== undefined && notes.some((note) => note.startsWith("Workers"))) {
+        cause = notes.find((note) => note.startsWith("Workers"));
+        row = "jobs";
+      }
       if (cause) {
         failedAt = second;
         firstCause = cause;
+        failedRow = row;
       }
     } else cause = firstCause;
 
@@ -540,5 +595,5 @@ export function runStory(kit: StoryKit, level: StoryLevelInput, board: Board, op
     });
   }
 
-  return { frames, passed: failedAt === undefined, failedAt, cause: firstCause };
+  return { frames, passed: failedAt === undefined, failedAt, cause: firstCause, ...(failedRow ? { where: failedRow } : {}) };
 }
