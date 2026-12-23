@@ -11,7 +11,7 @@ export default function LayersPage() {
         <Link href="/" className="text-sm text-emerald-400">
           ← Home
         </Link>
-        <p className="font-mono text-xs uppercase tracking-widest text-amber-300">Start here · about 5 minutes</p>
+        <p className="text-[13px] text-amber-300 font-medium">Start here · about 5 minutes</p>
         <h1 className="text-3xl font-semibold">How a request travels</h1>
         <p className="text-sm text-gray-300">
           Before you build a system, see what happens when a customer taps a link. The request goes down seven layers on their phone, across the

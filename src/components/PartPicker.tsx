@@ -165,14 +165,14 @@ export function PartPicker({ kit, place, parts, left, withKinds, kindOf, onAdd, 
         <div className="flex flex-col gap-3 overflow-y-auto">
           {here.length > 0 && (
             <div className="flex flex-col gap-2">
-              <p className="font-mono text-[11px] uppercase tracking-widest text-emerald-200">{searching ? "Matches" : `Works in ${place}`}</p>
+              <p className="text-[13px] text-emerald-200 font-medium">{searching ? "Matches" : `Works in ${place}`}</p>
               <ul className="flex flex-col gap-2">{here.map(item)}</ul>
             </div>
           )}
           {here.length === 0 && <p className="text-sm text-gray-400">{searching ? "No part matches that." : "Nothing in your parts works here yet."}</p>}
           {rest.length > 0 && (
             <details className="flex flex-col gap-2">
-              <summary className="cursor-pointer font-mono text-[11px] uppercase tracking-widest text-gray-400">Every other part ({rest.length})</summary>
+              <summary className="cursor-pointer text-[13px] text-gray-400 font-medium">Every other part ({rest.length})</summary>
               <ul className="mt-2 flex flex-col gap-2">{rest.map(item)}</ul>
             </details>
           )}

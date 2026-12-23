@@ -46,14 +46,17 @@ export function NextUp({ levels }: { levels: MapLevel[] }) {
   if (!target) return null;
 
   return (
-    <Link href={`/play/${target.id}`} className="block rounded-xl border border-emerald-400/50 bg-emerald-400/10 p-4 active:bg-emerald-400/20">
-      <p className="font-mono text-xs uppercase tracking-widest text-emerald-300">
-        {next ? (done === 0 ? "Start here" : "Continue") : "All clear. Go for three stars"}
-      </p>
-      <p className="mt-1 text-lg font-medium">
-        {target.label ?? target.id} · {target.title}
-      </p>
-      <p className="mt-1 text-sm text-gray-300">{target.teaches}</p>
+    <Link href={`/play/${target.id}`} className="flex items-center justify-between gap-3 px-4 py-3 active:bg-white/10">
+      <span className="flex min-w-0 flex-col">
+        <span className="text-[13px] font-medium text-emerald-300">{next ? (done === 0 ? "Play" : "Continue") : "All clear. Go for three stars"}</span>
+        <span className="text-[17px] font-semibold text-gray-50">
+          {target.label ?? target.id} · {target.title}
+        </span>
+        <span className="truncate text-[13px] text-gray-400">{target.teaches}</span>
+      </span>
+      <span aria-hidden="true" className="text-xl text-gray-500">
+        ›
+      </span>
     </Link>
   );
 }
@@ -67,7 +70,7 @@ export function ProgressSummary({ ids }: { ids: string[] }) {
   const days = now ? streak(data.runs, now) : null;
 
   return (
-    <Link href="/progress" className="flex items-center justify-between rounded-xl border border-white/10 bg-white/5 p-3 active:bg-white/10">
+    <Link href="/progress" className="flex items-center justify-between rounded-2xl bg-white/[0.06] px-4 py-3 active:bg-white/10">
       <span className="font-mono text-sm">
         {days && days.current > 0 && <span className="mr-3">🔥 {days.current}-day streak</span>}
         <span className="text-amber-300">★</span> {sum.stars}/{sum.maxStars}
@@ -77,7 +80,7 @@ export function ProgressSummary({ ids }: { ids: string[] }) {
   );
 }
 
-/** Each world's levels as a path of stops, opening one at a time. */
+/** Each world's levels as a list, opening one at a time. Story chapters and practice worlds fold away, so the page stays short. */
 export function WorldMap({ worlds, heading, note }: { worlds: MapWorld[]; heading?: string; note?: string }) {
   const progress = useProgress();
   const order = worlds.flatMap((world) => world.levels.map((level) => level.id));
@@ -88,89 +91,124 @@ export function WorldMap({ worlds, heading, note }: { worlds: MapWorld[]; headin
     return firsts.has(id) || (index > 0 && cleared(progress, order[index - 1]));
   };
 
+  function row(level: MapLevel) {
+    const stars = progress[level.id]?.stars ?? 0;
+    const unlocked = open(level.id);
+    const node = (
+      <span className="flex items-center gap-3 px-4 py-3">
+        <span
+          className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full font-mono text-[13px] ${
+            stars > 0 ? "bg-amber-300/20 text-amber-200" : unlocked ? "bg-emerald-400/20 text-emerald-200" : "bg-white/5 text-gray-500"
+          }`}
+        >
+          {unlocked ? (level.badge ?? level.id) : "🔒"}
+        </span>
+        <span className="flex min-w-0 flex-1 flex-col">
+          <span className={`text-[15px] ${unlocked ? "text-gray-50" : "text-gray-500"}`}>
+            {level.title}
+            {level.boss && <span className="ml-2 rounded bg-red-400/20 px-1.5 py-0.5 text-[11px] font-semibold text-red-200">BOSS</span>}
+          </span>
+          <span className="truncate text-[13px] text-gray-400">{level.teaches}</span>
+        </span>
+        {progress[level.id]?.senior && (
+          <span className="text-[11px] text-sky-200" aria-label="Cleared in Senior mode">
+            🎓
+          </span>
+        )}
+        {stars > 0 && (
+          <span className="font-mono text-sm" aria-label={`${stars} of 3 stars`}>
+            <span className="text-amber-300">{"★".repeat(stars)}</span>
+            <span className="text-gray-700">{"★".repeat(3 - stars)}</span>
+          </span>
+        )}
+        {unlocked && (
+          <span aria-hidden="true" className="text-gray-500">
+            ›
+          </span>
+        )}
+      </span>
+    );
+    return (
+      <li key={level.id}>
+        {unlocked ? (
+          <Link href={`/play/${level.id}`} className="block active:bg-white/10">
+            {node}
+          </Link>
+        ) : (
+          node
+        )}
+      </li>
+    );
+  }
+
+  const done = (levels: MapLevel[]) => levels.filter((level) => cleared(progress, level.id)).length;
+  const list = "flex flex-col divide-y divide-white/10";
+  const fold = "flex cursor-pointer list-none items-center justify-between gap-3 px-4 py-3 [&::-webkit-details-marker]:hidden";
+
   return (
-    <div className="flex flex-col gap-4">
+    <div className="flex flex-col gap-3">
       {heading && (
-        <header className="flex flex-col gap-1">
-          <h2 className="text-sm font-medium uppercase tracking-widest text-gray-400">{heading}</h2>
-          {note && <p className="text-sm text-gray-400">{note}</p>}
+        <header className="flex flex-col gap-1 px-1">
+          <h2 className="text-xl font-semibold tracking-tight text-gray-50">{heading}</h2>
+          {note && <p className="text-[13px] text-gray-400">{note}</p>}
         </header>
       )}
-      {worlds.map((world) => (
-        <section key={world.number} className="rounded-xl border border-white/10 bg-white/5 p-4">
-          <p className="font-mono text-xs uppercase tracking-widest text-amber-300">{world.kicker ?? `World ${world.number}`}</p>
-          <h2 className="text-lg font-medium">{world.name}</h2>
-          <p className="text-sm text-gray-400">{world.tagline}</p>
-
-          {world.levels.length > 0 ? (
-            <ol className="mt-3 flex flex-col">
-              {world.levels.map((level, i) => {
-                const stars = progress[level.id]?.stars ?? 0;
-                const unlocked = open(level.id);
-                const chapter =
-                  level.chapter !== undefined && level.chapter !== world.levels[i - 1]?.chapter
-                    ? world.chapters?.find((c) => c.number === level.chapter)
-                    : undefined;
-                const node = (
-                  <span className="flex items-center gap-3">
-                    <span
-                      className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full border-2 font-mono text-sm ${
-                        stars > 0
-                          ? "border-amber-300 bg-amber-300/15 text-amber-200"
-                          : unlocked
-                            ? "border-emerald-400 bg-emerald-400/15 text-emerald-200"
-                            : "border-white/15 text-gray-500"
-                      }`}
-                    >
-                      {unlocked ? (level.badge ?? level.id) : "🔒"}
-                    </span>
-                    <span className="flex flex-1 flex-col">
-                      <span className={`text-base ${unlocked ? "" : "text-gray-500"}`}>
-                        {level.title}
-                        {level.boss && <span className="ml-2 rounded bg-red-400/20 px-1.5 py-0.5 font-mono text-[11px] text-red-200">BOSS</span>}
-                      </span>
-                      <span className="text-xs text-gray-400">{level.teaches}</span>
-                    </span>
-                    {progress[level.id]?.senior && (
-                      <span className="font-mono text-[11px] text-sky-200" aria-label="Cleared in Senior mode">
-                        🎓
-                      </span>
-                    )}
-                    {stars > 0 && (
-                      <span className="font-mono text-sm" aria-label={`${stars} of 3 stars`}>
-                        <span className="text-amber-300">{"★".repeat(stars)}</span>
-                        <span className="text-gray-700">{"★".repeat(3 - stars)}</span>
-                      </span>
-                    )}
-                  </span>
-                );
-                return (
-                  <li key={level.id} className="flex flex-col">
-                    {chapter && (
-                      <span className={`flex flex-col ${i > 0 ? "mt-3" : ""} mb-2`}>
-                        <span className="font-mono text-[11px] uppercase tracking-widest text-emerald-300">
-                          Chapter {chapter.number} · {chapter.name}
+      {worlds.map((world) => {
+        const chapters = world.chapters?.filter((c) => world.levels.some((level) => level.chapter === c.number)) ?? [];
+        if (chapters.length > 0) {
+          // Open the chapter you're in: the first with a level not cleared yet.
+          const current = chapters.find((c) => world.levels.some((level) => level.chapter === c.number && !cleared(progress, level.id))) ?? chapters[0];
+          return (
+            <section key={world.number} className="flex flex-col gap-3">
+              <header className="flex flex-col gap-1 px-1">
+                <p className="text-[13px] font-medium text-amber-300">{world.kicker ?? `World ${world.number}`}</p>
+                <h2 className="text-xl font-semibold tracking-tight text-gray-50">{world.name}</h2>
+                <p className="text-[13px] text-gray-400">{world.tagline}</p>
+              </header>
+              <div className="flex flex-col divide-y divide-white/10 overflow-hidden rounded-2xl bg-white/[0.06]">
+                {chapters.map((chapter) => {
+                  const levels = world.levels.filter((level) => level.chapter === chapter.number);
+                  return (
+                    <details key={chapter.number} open={chapter.number === current.number}>
+                      <summary className={fold}>
+                        <span className="flex min-w-0 flex-col">
+                          <span className="text-[15px] font-medium text-gray-50">
+                            Chapter {chapter.number} · {chapter.name}
+                          </span>
+                          <span className="text-[13px] text-gray-400">{chapter.tagline}</span>
                         </span>
-                        <span className="text-xs text-gray-400">{chapter.tagline}</span>
-                      </span>
-                    )}
-                    {i > 0 && !chapter && <span aria-hidden="true" className="ml-5 h-3 w-px bg-white/20" />}
-                    {unlocked ? (
-                      <Link href={`/play/${level.id}`} className="rounded-lg active:bg-white/10">
-                        {node}
-                      </Link>
-                    ) : (
-                      node
-                    )}
-                  </li>
-                );
-              })}
-            </ol>
-          ) : (
-            <p className="mt-2 text-sm text-gray-400">Coming soon: {world.coming.join(" · ")}</p>
-          )}
-        </section>
-      ))}
+                        <span className="shrink-0 font-mono text-[13px] text-gray-500">
+                          {done(levels)}/{levels.length}
+                        </span>
+                      </summary>
+                      <ol className={`${list} border-t border-white/10`}>{levels.map(row)}</ol>
+                    </details>
+                  );
+                })}
+              </div>
+            </section>
+          );
+        }
+        return (
+          <details key={world.number} className="overflow-hidden rounded-2xl bg-white/[0.06]">
+            <summary className={fold}>
+              <span className="flex min-w-0 flex-col">
+                <span className="text-[13px] font-medium text-amber-300">{world.kicker ?? `World ${world.number}`}</span>
+                <span className="text-[17px] font-semibold text-gray-50">{world.name}</span>
+                <span className="text-[13px] text-gray-400">{world.tagline}</span>
+              </span>
+              <span className="shrink-0 font-mono text-[13px] text-gray-500">
+                {world.levels.length > 0 ? `${done(world.levels)}/${world.levels.length}` : "Soon"}
+              </span>
+            </summary>
+            {world.levels.length > 0 ? (
+              <ol className={`${list} border-t border-white/10`}>{world.levels.map(row)}</ol>
+            ) : (
+              <p className="px-4 pb-4 text-[13px] text-gray-400">Coming soon: {world.coming.join(" · ")}</p>
+            )}
+          </details>
+        );
+      })}
     </div>
   );
 }

@@ -36,31 +36,35 @@ export default function Home() {
   const playable = levels.map(mapLevel);
 
   return (
-    <div className="flex flex-col gap-6">
-      <header className="flex flex-col gap-2">
-        <p className="font-mono text-xs uppercase tracking-widest text-emerald-400">System design, played</p>
-        <h1 className="text-3xl font-semibold">Learned Today</h1>
-        <p className="text-base text-gray-300">
-          Run the tech for Rootcart, a plant shop, from an empty board on launch day to 200 engineers running many services. Every level sales grow, your hosting bill grows with them, and your design has to keep up.
+    <div className="flex flex-col gap-8">
+      <header className="flex flex-col gap-2 pt-4">
+        <p className="text-[13px] font-medium text-emerald-400">System design, played</p>
+        <h1 className="text-4xl font-bold tracking-tight text-gray-50">Learned Today</h1>
+        <p className="text-[17px] leading-relaxed text-gray-300">
+          Build one company&apos;s system, from a single server on launch day to many services under real traffic.
         </p>
       </header>
 
-      <LayersCard />
-      <NextUp levels={playable} />
+      <div className="flex flex-col divide-y divide-white/10 overflow-hidden rounded-2xl bg-white/[0.06]">
+        <LayersCard />
+        <NextUp levels={playable} />
+      </div>
       <ProgressSummary ids={playable.map((level) => level.id)} />
 
       <section className="flex flex-col gap-3">
-        <h2 className="text-sm font-medium uppercase tracking-widest text-gray-400">How a level works</h2>
-        <ol className="grid grid-cols-2 gap-2">
+        <h2 className="px-1 text-xl font-semibold tracking-tight text-gray-50">How a level works</h2>
+        <ol className="flex flex-col divide-y divide-white/10 overflow-hidden rounded-2xl bg-white/[0.06]">
           {steps.map((step, index) => (
-            <li key={step.title} className="rounded-xl border border-white/10 p-3">
-              <span className="font-mono text-xs text-amber-300">{index + 1}</span>
-              <p className="text-base font-medium">{step.title}</p>
-              <p className="text-xs text-gray-400">{step.body}</p>
+            <li key={step.title} className="flex gap-3 px-4 py-3">
+              <span className="font-mono text-[13px] text-amber-300">{index + 1}</span>
+              <span className="flex flex-col">
+                <span className="text-[15px] font-medium text-gray-50">{step.title}</span>
+                <span className="text-[13px] text-gray-400">{step.body}</span>
+              </span>
             </li>
           ))}
         </ol>
-        <p className="text-sm text-gray-300">
+        <p className="px-1 text-[13px] text-gray-400">
           New to a term like L4 load balancer, 401 or mTLS? Every level explains its words, and the{" "}
           <Link href="/glossary" className="text-emerald-400 underline underline-offset-2">
             glossary

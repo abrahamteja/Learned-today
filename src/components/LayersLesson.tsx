@@ -79,7 +79,7 @@ export function LayersLesson() {
 
       {phase === "down" && (
         <section className="flex flex-col gap-3 rounded-xl border border-white/15 bg-white/5 p-4" aria-label={`Layer ${layer.number}`}>
-          <p className="font-mono text-xs uppercase tracking-widest text-amber-300">
+          <p className="text-[13px] text-amber-300 font-medium">
             Going down · layer {layer.number} of 7
           </p>
           <h2 className="text-xl font-semibold">
@@ -128,7 +128,7 @@ export function LayersLesson() {
 
       {phase === "up" && (
         <section className="flex flex-col gap-3 rounded-xl border border-white/15 bg-white/5 p-4" aria-label="At the server">
-          <p className="font-mono text-xs uppercase tracking-widest text-amber-300">Coming back up</p>
+          <p className="text-[13px] text-amber-300 font-medium">Coming back up</p>
           <h2 className="text-xl font-semibold">At Rootcart&apos;s server, it runs backwards</h2>
           <p className="text-gray-100">
             The signal arrives, and each layer reads its own wrapper and takes it off, from the bottom up, until the app reads the request.
@@ -152,7 +152,7 @@ export function LayersLesson() {
 
       {phase === "quiz" && (
         <section className="flex flex-col gap-3 rounded-xl border border-white/15 bg-white/5 p-4" aria-label="Which layer?">
-          <p className="font-mono text-xs uppercase tracking-widest text-amber-300">
+          <p className="text-[13px] text-amber-300 font-medium">
             Which layer? · {question + 1} of {LAYER_QUIZ.length}
           </p>
           <p className="text-lg font-medium">{LAYER_QUIZ[question].thing}</p>

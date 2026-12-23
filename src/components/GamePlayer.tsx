@@ -63,10 +63,10 @@ const lowerFirst = (text: string) => text.replace(/^[A-Z](?=[a-z])/, (c) => c.to
 const TICK_MS = 140;
 
 const stateStyle: Record<TierState, string> = {
-  missing: "border-dashed border-white/15",
-  idle: "border-white/15 bg-white/5",
-  ok: "border-emerald-400/60 bg-emerald-400/5",
-  hot: "border-amber-300/80 bg-amber-300/10",
+  missing: "border-transparent bg-white/[0.03]",
+  idle: "border-transparent bg-white/[0.06]",
+  ok: "border-emerald-400/50 bg-emerald-400/[0.06]",
+  hot: "border-amber-300/70 bg-amber-300/10",
   over: "border-red-400 bg-red-400/10 shake",
 };
 const dotColor: Record<TierState, string> = {
@@ -77,11 +77,14 @@ const dotColor: Record<TierState, string> = {
   over: "bg-red-400",
 };
 
-const card = "flex flex-col gap-3 rounded-xl border border-white/15 bg-white/5 p-4";
+const card = "flex flex-col gap-3 rounded-2xl bg-white/[0.06] p-4";
+/** An inset group, like a settings list: one soft surface, rows split by hairlines. */
+const group = "flex flex-col divide-y divide-white/10 overflow-hidden rounded-2xl bg-white/[0.06]";
+const summary = "flex cursor-pointer list-none items-center justify-between px-4 py-3 text-[15px] text-gray-100 [&::-webkit-details-marker]:hidden";
 const primary =
-  "rounded-xl bg-emerald-500 p-3 text-center font-semibold text-gray-950 active:bg-emerald-400 disabled:opacity-40";
-const secondary = "rounded-xl border border-white/15 p-3 font-medium active:bg-white/10";
-const choice = "rounded-xl border p-3 text-left";
+  "rounded-2xl bg-emerald-400 px-4 py-3.5 text-center text-[17px] font-semibold text-gray-950 active:bg-emerald-300 disabled:opacity-40";
+const secondary = "rounded-2xl bg-white/10 px-4 py-3 text-[15px] font-medium text-gray-100 active:bg-white/15";
+const choice = "rounded-2xl border p-3 text-left";
 const emptyBoard = (): Board => ({ bought: {}, choices: {} });
 
 /**
@@ -205,15 +208,15 @@ function BoardView({ level, board, wave, editable, frame, meters, staleMeters, r
     const state: TierState = broken ? "over" : frame ? (frame.state[tierId] ?? "idle") : placed ? "idle" : "missing";
     const buyable = parts.some((part) => offered.has(part.id) && trayFor(level, wave).includes(part.id));
     return (
-      <div className={`rounded-xl border p-3 transition-colors ${stateStyle[state]}`} data-testid={`tier-${tierId}`} data-state={state}>
-        <div className="mb-2 flex items-center justify-between gap-2">
-          <p className="font-mono text-[11px] uppercase tracking-widest text-gray-400">{label}</p>
+      <div className={`rounded-2xl border p-3 transition-colors ${stateStyle[state]}`} data-testid={`tier-${tierId}`} data-state={state}>
+        <div className="mb-2 flex min-h-8 items-center justify-between gap-2">
+          <p className="text-[13px] font-semibold text-gray-300">{label}</p>
           {editable && buyable && (
             <button
               type="button"
               onClick={() => onAdd(tierId)}
               aria-label={`Add to ${label}`}
-              className="rounded-full border border-emerald-300/60 bg-emerald-300/10 px-3 py-1 text-xs font-medium text-emerald-100 active:bg-emerald-300/25"
+              className="-mr-1 rounded-lg px-2 py-1.5 text-[15px] font-medium text-emerald-300 active:bg-white/10"
             >
               ＋ Add
             </button>
@@ -948,124 +951,161 @@ export function GamePlayer({ level, next }: { level: GameLevel; next?: NextLevel
       <Track level={level} phase={phase} wave={wave} />
 
       {phase === "intro" && (
-        <section className={card} aria-label="The problem">
-          <p className="font-mono text-xs uppercase tracking-widest text-amber-300">
-            {level.engine === "story" ? `Rootcart · ${level.users}` : "The interviewer says"}
-          </p>
+        <section className="flex flex-col gap-6" aria-label="The problem">
           {level.engine === "story" && level.number === 1 && <LayersCard compact />}
-          <p className="text-lg font-medium">“{level.prompt}”</p>
-          <p className="text-gray-300">{level.brief}</p>
-          <ul className="flex flex-col gap-1 text-sm text-gray-300" aria-label="Requirements">
+          <div className="flex flex-col gap-2">
+            <p className="text-[13px] font-medium text-amber-300">{level.engine === "story" ? `Rootcart · ${level.users}` : "The interviewer says"}</p>
+            <p className="text-xl font-semibold leading-snug tracking-tight text-gray-50">“{level.prompt}”</p>
+            <p className="text-[15px] leading-relaxed text-gray-300">{level.brief}</p>
+          </div>
+
+          <ul className={group} aria-label="Requirements">
             {level.facts.map((fact) => (
-              <li key={fact}>· {fact}</li>
-            ))}
-          </ul>
-          {level.engine === "story" && (
-            <p className="text-sm text-gray-300">
-              {level.number > 1
-                ? carried
-                  ? "Your system from the last level is on the board. Grow it to fit this month. "
-                  : "Your board starts empty, so build up the system this level needs first. "
-                : "Your board starts empty. Tap ＋ Add on a part of the flow, from the edge where customers arrive down to the database, and pick what goes there and the technology it runs, like Postgres or Nginx. A part only works where it belongs. Security like HTTPS is set on the connection itself: tap it. "}
-              {level.musts.length > 0
-                ? `A senior reviewer fails the design on the spot without: ${level.musts.map((id) => kit.parts[id]?.name ?? id).join(", ")}.`
-                : "A senior reviewer still checks every design before it ships."}
-            </p>
-          )}
-          {story && (
-            <p className="rounded-xl border border-amber-300/40 bg-amber-300/5 p-3 text-sm text-amber-100" data-testid="cash-note">
-              {senior
-                ? `💰 Senior mode: a fixed $${budget} to spend.`
-                : `💰 This month's sales: $${sales}.${running ? ` Running what you've built costs $${running} a month.` : ""}${savings > 0 ? ` You saved $${savings}.` : ""} That leaves $${budget} to grow the system.`}
-            </p>
-          )}
-          <ul className="flex flex-wrap gap-2" aria-label="Goals">
-            {goalsOf(level, senior).map((goal) => (
-              <li key={goal} className="rounded-full bg-emerald-400/10 px-3 py-1 font-mono text-xs text-emerald-200">
-                {goal}
+              <li key={fact} className="px-4 py-3 text-[15px] text-gray-100">
+                {fact}
               </li>
             ))}
           </ul>
-          <div className="flex flex-col gap-2" aria-label="Terms in this level">
-            <p className="text-sm text-gray-300">New to these? Tap a term to see what it is and when you&apos;d use it.</p>
-            <ul className="flex flex-wrap gap-2">
-              {terms.map((t) => (
-                <li key={t.id}>
-                  <button type="button" onClick={() => setSheet([t])} className="rounded-full border border-sky-300/40 bg-sky-300/5 px-3 py-1 text-xs text-sky-100">
-                    {t.term}
-                  </button>
+
+          <div className="flex flex-col gap-3">
+            {story && (
+              <p className="text-[15px] text-gray-100" data-testid="cash-note">
+                {senior
+                  ? `💰 Senior mode: a fixed $${budget} to spend.`
+                  : `💰 This month's sales: $${sales}.${running ? ` Running what you've built costs $${running} a month.` : ""}${savings > 0 ? ` You saved $${savings}.` : ""} That leaves $${budget} to grow the system.`}
+              </p>
+            )}
+            <ul className="flex flex-wrap gap-x-3 gap-y-1 text-[13px] text-emerald-200" aria-label="Goals">
+              {goalsOf(level, senior).map((goal) => (
+                <li key={goal} className="flex items-center gap-1">
+                  <span aria-hidden="true" className="text-emerald-400">✓</span>
+                  {goal}
                 </li>
               ))}
             </ul>
+            {level.engine === "story" && (
+              <p className="text-[13px] leading-relaxed text-gray-400">
+                {level.number > 1
+                  ? carried
+                    ? "Your system from the last level is on the board. Grow it to fit this month. "
+                    : "Your board starts empty, so build up the system this level needs first. "
+                  : "Your board starts empty. Tap Add on any part of the flow to put something there, and tap the customer connection to turn on HTTPS. A part only works where it belongs. "}
+                {level.musts.length > 0
+                  ? `A senior reviewer fails the design on the spot without: ${level.musts.map((id) => kit.parts[id]?.name ?? id).join(", ")}.`
+                  : "A senior reviewer still checks every design before it ships."}
+              </p>
+            )}
           </div>
-          <p className="text-sm text-gray-400">
-            Survive {level.waves.length} waves by building on the board, then answer {Math.ceil(level.quiz.length * QUIZ_PASS)} of {level.quiz.length} questions to clear the level.
-            Par is ${level.par}, the leanest build that holds every wave. Three stars need a build close to par.
-          </p>
-          <button
-            type="button"
-            role="switch"
-            aria-checked={senior}
-            onClick={() => setSeniorMode(!senior)}
-            className={`flex items-center justify-between rounded-xl border p-3 text-left text-sm ${senior ? "border-sky-300 bg-sky-300/10" : "border-white/15 bg-white/5"}`}
-          >
-            <span>
-              <span className="font-medium">🎓 Senior mode</span>
-              <span className="block text-xs text-gray-400">
-                {story ? "Every part is open from the start. " : ""}Budget is par plus 10%, and failures show only the numbers, not the reasons.
-              </span>
-            </span>
-            <span className="font-mono text-xs">{senior ? "On" : "Off"}</span>
-          </button>
-          <button type="button" className={primary} onClick={begin}>
-            Start wave 1 ▶
-          </button>
+
+          <div className={group}>
+            <details className="group/terms" aria-label="Terms in this level">
+              <summary className={summary}>
+                <span>Terms in this level</span>
+                <span className="text-gray-500">{terms.length} ›</span>
+              </summary>
+              <div className="flex flex-col gap-3 px-4 pb-4">
+                <p className="text-[13px] text-gray-400">New to these? Tap a term to see what it is and when you&apos;d use it.</p>
+                <ul className="flex flex-wrap gap-2">
+                  {terms.map((t) => (
+                    <li key={t.id}>
+                      <button type="button" onClick={() => setSheet([t])} className="rounded-full bg-white/10 px-3 py-1.5 text-[13px] text-gray-100 active:bg-white/20">
+                        {t.term}
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            </details>
+            <details>
+              <summary className={summary}>
+                <span>Scoring and Senior mode</span>
+                <span className="text-gray-500">{senior ? "Senior ›" : "›"}</span>
+              </summary>
+              <div className="flex flex-col gap-3 px-4 pb-4">
+                <p className="text-[13px] leading-relaxed text-gray-400">
+                  Survive {level.waves.length} waves by building on the board, then answer {Math.ceil(level.quiz.length * QUIZ_PASS)} of {level.quiz.length} questions to clear the level.
+                  Par is ${level.par}, the leanest build that holds every wave. Three stars need a build close to par.
+                </p>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={senior}
+                  onClick={() => setSeniorMode(!senior)}
+                  className="flex items-center justify-between gap-3 text-left"
+                >
+                  <span>
+                    <span className="text-[15px] font-medium text-gray-50">🎓 Senior mode</span>
+                    <span className="block text-[13px] text-gray-400">
+                      {story ? "Every part is open from the start. " : ""}Budget is par plus 10%, and failures show only the numbers, not the reasons.
+                    </span>
+                  </span>
+                  <span aria-hidden="true" className={`flex h-7 w-12 shrink-0 items-center rounded-full p-0.5 transition-colors ${senior ? "bg-emerald-400" : "bg-white/20"}`}>
+                    <span className={`h-6 w-6 rounded-full bg-white shadow transition-transform ${senior ? "translate-x-5" : ""}`} />
+                  </span>
+                  <span className="sr-only">{senior ? "On" : "Off"}</span>
+                </button>
+              </div>
+            </details>
+          </div>
+
+          <div className="sticky bottom-2 z-10">
+            <button type="button" className={`${primary} w-full shadow-lg`} onClick={begin}>
+              Start wave 1 ▶
+            </button>
+          </div>
         </section>
       )}
 
       {phase === "wave" && (
         <>
-          <section aria-label="This wave" className="rounded-xl border border-amber-300/40 bg-amber-300/5 p-3">
-            <p className="font-mono text-xs uppercase tracking-widest text-amber-300">
+          <section aria-label="This wave" className="flex flex-col gap-1">
+            <p className="text-[13px] font-medium text-amber-300">
               Wave {wave + 1} of {level.waves.length}
               {senior ? " · 🎓 Senior" : ""}
             </p>
-            <p className="text-lg font-semibold">{current.title}</p>
-            <p className="text-sm text-gray-300">{current.brief}</p>
-            <button type="button" onClick={() => setSheet(terms)} className="mt-1 text-sm text-sky-200 underline underline-offset-2">
-              📖 Terms in this level
+            <p className="text-xl font-semibold tracking-tight text-gray-50">{current.title}</p>
+            <p className="text-[15px] leading-relaxed text-gray-300">{current.brief}</p>
+            <button type="button" onClick={() => setSheet(terms)} className="self-start py-1 text-[13px] text-sky-300">
+              Terms in this level
             </button>
             {runPhase === "build" && (current.opens?.length ?? 0) > 0 && (
-              <p className="mt-1 text-sm text-sky-200">
+              <p className="text-[13px] text-sky-200">
                 New socket on the board: {current.opens?.map((id) => level.slots.find((s) => s.id === id)?.label).join(", ")}. Tap it to choose.
               </p>
             )}
           </section>
 
-          <section aria-label="Status" className="grid grid-cols-4 gap-2 text-center">
-            <div className={`rounded-lg p-2 ${left < 0 ? "bg-red-400/15" : "bg-white/5"}`}>
-              <p className="font-mono text-[11px] uppercase text-gray-400">{story ? "Cash" : "Coins"}</p>
-              <p className="font-mono text-sm" data-testid="coins">
+          <section aria-label="Status" className={`${group} grid grid-cols-4 divide-x divide-y-0 divide-white/10 text-center`}>
+            <div className={`px-2 py-2 ${left < 0 ? "bg-red-400/15" : ""}`}>
+              <p className="text-[11px] text-gray-400">{story ? "Cash" : "Coins"}</p>
+              <p className="font-mono text-[15px] text-gray-50" data-testid="coins">
                 ${left}
               </p>
             </div>
-            <div className="rounded-lg bg-white/5 p-2">
-              <p className="font-mono text-[11px] uppercase text-gray-400">Clock</p>
-              <p className="font-mono text-sm" data-testid="clock">
+            <div className="px-2 py-2">
+              <p className="text-[11px] text-gray-400">Clock</p>
+              <p className="font-mono text-[15px] text-gray-50" data-testid="clock">
                 0:{String(frame?.second ?? 0).padStart(2, "0")}
               </p>
             </div>
-            {(frame
-              ? story && run
+            {frame ? (
+              (story && run
                 ? [frame.gauges[0], { label: "Served", value: compact(run.frames.slice(0, frame.second + 1).reduce((sum, f) => sum + (f.served ?? 0), 0)) }]
                 : frame.gauges
-              : [{ label: "Goal", value: goalsOf(level)[0] }, { label: "", value: "" }]
-            ).slice(0, 2).map((gauge, i) => (
-              <div key={`${gauge.label}-${i}`} className={`rounded-lg p-2 ${gauge.bad ? "bg-red-400/15" : "bg-white/5"}`}>
-                <p className="font-mono text-[11px] uppercase text-gray-400">{gauge.label}</p>
-                <p className="truncate font-mono text-sm">{gauge.value}</p>
+              )
+                .slice(0, 2)
+                .map((gauge, i) => (
+                  <div key={`${gauge.label}-${i}`} className={`px-2 py-2 ${gauge.bad ? "bg-red-400/15" : ""}`}>
+                    <p className="text-[11px] text-gray-400">{gauge.label}</p>
+                    <p className="truncate font-mono text-[15px] text-gray-50">{gauge.value}</p>
+                  </div>
+                ))
+            ) : (
+              <div className="col-span-2 px-2 py-2">
+                <p className="text-[11px] text-gray-400">Goal</p>
+                <p className="text-[13px] leading-snug text-gray-50">{goalsOf(level)[0]}</p>
               </div>
-            ))}
+            )}
           </section>
           <div className="flex items-center gap-2 font-mono text-xs text-gray-400" aria-label="Health">
             <span aria-hidden="true">❤️</span>
@@ -1150,7 +1190,7 @@ export function GamePlayer({ level, next }: { level: GameLevel; next?: NextLevel
               )}
               {editable && openHere.length > 0 && (
                 <section aria-label="Design decisions" className="flex flex-col gap-2">
-                  <h2 className="text-sm font-medium uppercase tracking-widest text-gray-400">Decisions</h2>
+                  <h2 className="text-[13px] font-semibold text-gray-400">Decisions</h2>
                   <div className="flex flex-wrap gap-2">
                     {openHere.map((slot) => {
                       const option = chosenOption(level, board, slot.id);
@@ -1224,7 +1264,7 @@ export function GamePlayer({ level, next }: { level: GameLevel; next?: NextLevel
             <>
               {tray.fresh.length > 0 && (
                 <section aria-label="New parts" className="flex flex-col gap-2">
-                  <h2 className="text-sm font-medium uppercase tracking-widest text-gray-400">New {story ? "this level" : "this wave"}</h2>
+                  <h2 className="text-[13px] font-semibold text-gray-400">New {story ? "this level" : "this wave"}</h2>
                   <div className="flex flex-wrap gap-2">
                     {tray.fresh.filter((id) => kit.parts[id]).map((id) => (
                       <button
@@ -1232,7 +1272,7 @@ export function GamePlayer({ level, next }: { level: GameLevel; next?: NextLevel
                         type="button"
                         onClick={() => (story && connectionOf(id) ? tapConnection(connectionOf(id)!.id) : openPicker(story ? homeRow(id) : kit.parts[id].tier))}
                         aria-label={`Find ${kit.parts[id].name}`}
-                        className="flex items-center gap-1 rounded-full border border-amber-300/50 bg-amber-300/10 px-3 py-1 text-xs text-amber-100"
+                        className="flex items-center gap-1 rounded-full bg-white/10 px-3 py-1.5 text-[13px] text-gray-100 active:bg-white/20"
                       >
                         <span aria-hidden="true">{kit.parts[id].icon}</span>
                         {kit.parts[id].name}
@@ -1256,7 +1296,7 @@ export function GamePlayer({ level, next }: { level: GameLevel; next?: NextLevel
                   )}
                 </section>
               )}
-              <div className="sticky bottom-2 z-10 flex items-center gap-3 rounded-2xl border border-white/15 bg-gray-950/95 p-2 shadow-lg backdrop-blur">
+              <div className="sticky bottom-2 z-10 flex items-center gap-3 rounded-[22px] bg-gray-900/80 p-2 shadow-2xl ring-1 ring-white/10 backdrop-blur-xl">
                 <div className="flex flex-col px-2 font-mono">
                   <span className="text-[10px] uppercase text-gray-400">{story ? "Cash" : "Coins"}</span>
                   <span className={`text-sm ${left < 0 ? "text-red-200" : "text-amber-200"}`}>${left}</span>
@@ -1322,7 +1362,7 @@ export function GamePlayer({ level, next }: { level: GameLevel; next?: NextLevel
 
       {phase === "quiz" && (
         <section className={card} aria-label="Quiz">
-          <p className="font-mono text-xs uppercase tracking-widest text-amber-300">
+          <p className="text-[13px] text-amber-300 font-medium">
             Question {question + 1} of {level.quiz.length} · get {Math.ceil(level.quiz.length * QUIZ_PASS)} right to clear
           </p>
           <p className="text-lg font-medium">{level.quiz[question].prompt}</p>
@@ -1402,7 +1442,7 @@ export function GamePlayer({ level, next }: { level: GameLevel; next?: NextLevel
             </tbody>
           </table>
           <p className="text-sm text-gray-300">
-            <span className="font-mono text-xs uppercase tracking-widest text-gray-400">Remember </span>
+            <span className="text-[13px] text-gray-400 font-medium">Remember </span>
             {level.takeaway}
           </p>
           {monthly && (

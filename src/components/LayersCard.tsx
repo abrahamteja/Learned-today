@@ -10,20 +10,18 @@ export function LayersCard({ compact = false }: { compact?: boolean }) {
   return (
     <Link
       href="/layers"
-      className={`flex items-center justify-between gap-3 rounded-xl border p-3 ${
-        done ? "border-emerald-400/40 bg-emerald-400/5" : "border-amber-300/60 bg-amber-300/10"
-      }`}
+      className={`flex items-center justify-between gap-3 px-4 py-3 active:bg-white/10 ${compact ? "rounded-2xl bg-amber-300/10" : ""}`}
       data-testid="layers-card"
     >
-      <span className="flex flex-col">
-        <span className="font-mono text-[11px] uppercase tracking-widest text-amber-300">{done ? "Foundation done" : "Start here"}</span>
-        <span className="font-medium text-gray-50">How a request travels: the 7 layers</span>
-        <span className="text-xs text-gray-300">
-          {compact ? "New to networking? Five minutes on the layers first makes every board make sense." : "From the app you tap down to light in a cable, and back up on the server."}
+      <span className="flex min-w-0 flex-col">
+        <span className={`text-[13px] font-medium ${done ? "text-emerald-300" : "text-amber-300"}`}>{done ? "Foundation done" : "Start here"}</span>
+        <span className="text-[17px] font-semibold text-gray-50">How a request travels: the 7 layers</span>
+        <span className="text-[13px] text-gray-400">
+          {compact ? "New to networking? Five minutes on the layers first makes every board make sense." : "From the app you tap down to light in a cable, and back up."}
         </span>
       </span>
-      <span aria-hidden="true" className="text-xl">
-        {done ? "✅" : "▶"}
+      <span aria-hidden="true" className="text-xl text-gray-500">
+        {done ? "✓" : "›"}
       </span>
     </Link>
   );
