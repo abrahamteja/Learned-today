@@ -36,6 +36,9 @@ export interface PartPickerProps {
   /** The technology each part on the board runs as. */
   kindOf: (part: string) => Kind | undefined;
   onAdd: (part: string, kind?: string) => void;
+  /** Whether one copy of a part can come off now. */
+  removable: (part: string) => boolean;
+  onRemove: (part: string) => void;
   onExplain: (terms: Term[]) => void;
   onClose: () => void;
 }
@@ -47,7 +50,7 @@ const matches = (part: PartDef, query: string) => {
   return words.includes(q);
 };
 
-export function PartPicker({ kit, place, parts, left, withKinds, kindOf, onAdd, onExplain, onClose }: PartPickerProps) {
+export function PartPicker({ kit, place, parts, left, withKinds, kindOf, onAdd, removable, onRemove, onExplain, onClose }: PartPickerProps) {
   const [query, setQuery] = useState("");
   const shown = parts.filter((p) => kit.parts[p.id] && matches(kit.parts[p.id], query));
   const searching = query.trim() !== "";
@@ -115,6 +118,16 @@ export function PartPicker({ kit, place, parts, left, withKinds, kindOf, onAdd, 
           <p className="text-[11px] text-gray-400">Every copy runs the same technology. Change it from the part on the board.</p>
         )}
         {tooDear && !entry.full && <p className="text-[11px] text-red-200">Not enough cash left.</p>}
+        {entry.count > 0 && removable(entry.id) && (
+          <button
+            type="button"
+            onClick={() => onRemove(entry.id)}
+            aria-label={entry.count > 1 ? `Take one ${part.name} off` : `Take ${part.name} off`}
+            className="self-start rounded-lg border border-red-300/50 px-3 py-1 text-xs text-red-100 active:bg-red-400/20"
+          >
+            {entry.count > 1 ? "Take one off" : "Take it off"}
+          </button>
+        )}
         {explain.length > 0 && (
           <button
             type="button"

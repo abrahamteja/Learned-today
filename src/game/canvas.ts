@@ -95,6 +95,20 @@ export const worksIn = (id: string): string[] => WORKS_IN[id] ?? ["app"];
 /** Where a part usually goes. */
 export const homeRow = (id: string): string => worksIn(id)[0];
 
+/**
+ * Security that lives on a connection, not in a box: HTTPS on the customers' connection to your
+ * site, and mTLS on the calls between your services. The engine still counts each as a part, but
+ * the board sets it on the connection, so it never sits in a row.
+ */
+export const CONNECTIONS = [
+  { id: "customer", part: "tls", label: "Customer connection", off: "Plain HTTP", on: "HTTPS" },
+  { id: "services", part: "mesh", label: "Between services", off: "Plain calls", on: "mTLS" },
+] as const;
+export type ConnectionId = (typeof CONNECTIONS)[number]["id"];
+/** Parts set on a connection. */
+export const LINK_PARTS: string[] = CONNECTIONS.map((c) => c.part);
+export const connectionOf = (part: string) => CONNECTIONS.find((c) => c.part === part);
+
 /** Parts that do the app's work. Logs, dashboards and the like need every one of them wired in. */
 export const COMPUTE = ["server", "pay", "orders", "worker"];
 /** Parts that serve customer requests. */
@@ -176,6 +190,8 @@ export interface Wiring {
   broken?: string;
 }
 
+const TLS_NEEDS = "it needs something customers connect to, like a load balancer or an app server.";
+
 /** Work out which parts are wired well enough to do their job. Pure. With flow, the reasons speak of the board, not of links. */
 export function wire(kit: StoryKit, canvas: Canvas, flow = false): Wiring {
   const has = (id: string) => onCanvas(canvas, id);
@@ -217,7 +233,11 @@ export function wire(kit: StoryKit, canvas: Canvas, flow = false): Wiring {
       why = flow ? `it needs ${name(source)} to work.` : `nothing sends it anything. Link ${name(source)} → ${name(id)}.`;
     } else if (rule.to && !rule.to.some((target) => has(target) && linked(id, target))) {
       const target = rule.to.find(has) ?? rule.to[0];
-      why = flow ? `it needs ${name(target)} behind it.` : `it doesn't send anything on. Link ${name(id)} → ${name(target)}.`;
+      why = flow
+        ? id === "tls"
+          ? TLS_NEEDS
+          : `it needs ${name(target)} behind it.`
+        : `it doesn't send anything on. Link ${name(id)} → ${name(target)}.`;
     } else if (rule.every) {
       const missing = rule.every.filter((source) => has(source) && !linked(source, id));
       if (missing.length) why = `${missing.map(name).join(" and ")} ${missing.length > 1 ? "aren't" : "isn't"} linked to it.`;
@@ -227,7 +247,7 @@ export function wire(kit: StoryKit, canvas: Canvas, flow = false): Wiring {
       const facing = (rule.to ?? []).filter((target) => linked(id, target) && linked(USERS, target));
       if (!facing.length)
         why = flow
-          ? `it needs something customers connect to, like a load balancer or an app server.`
+          ? TLS_NEEDS
           : `it has to sit where customers connect. Link it to the part Users link to.`;
     }
     if (why) loose[id] = why;
@@ -465,9 +485,19 @@ export function moveTo(canvas: Canvas, id: string, row: string): Canvas {
   return { ...canvas, rows: { ...canvas.rows, [id]: row } };
 }
 
-/** The parts in one part of the flow, in the order the kit lists them. */
+/** The parts in one part of the flow, in the order the kit lists them. Security on a connection isn't in a row. */
 export function partsIn(kit: { parts: Record<string, unknown> }, canvas: Canvas, row: string): string[] {
-  return Object.keys(kit.parts).filter((id) => (canvas.counts[id] ?? 0) > 0 && (canvas.rows?.[id] ?? homeRow(id)) === row);
+  return Object.keys(kit.parts).filter(
+    (id) => !LINK_PARTS.includes(id) && (canvas.counts[id] ?? 0) > 0 && (canvas.rows?.[id] ?? homeRow(id)) === row,
+  );
+}
+
+/** Turn a connection's security on or off. */
+export function secure(canvas: Canvas, connection: ConnectionId, on: boolean): Canvas {
+  const part = CONNECTIONS.find((c) => c.id === connection)!.part;
+  const has = (canvas.counts[part] ?? 0) > 0;
+  if (on === has) return canvas;
+  return on ? putIn(canvas, part, homeRow(part)) : unplace(canvas, part);
 }
 
 /** A board with these parts, each in its usual place. */

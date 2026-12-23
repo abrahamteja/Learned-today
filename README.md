@@ -8,16 +8,20 @@ System design, played. In **story mode** you run the tech for Rootcart, a housep
 
 You build on a board that shows the request flow, from your users down to the database. In story mode you pick where each part goes in that flow yourself; in the practice worlds each part drops into its tier. You plug design choices into sockets and watch traffic flow through it. Every tier shows its live load against its capacity, so you size the build from the numbers instead of guessing. Waves of events hit your build, and a weak design actually falls over. A short quiz at the end locks in what you learned.
 
+## Start here: how a request travels
+
+Before the first board, a five-minute lesson at `/layers` follows one request down the seven OSI layers on a customer's phone, from the app to light in a cable, wrapping the message at each layer, and back up on Rootcart's server. Each layer names the parts of the game that work there (an AWS NLB at layer 4, Nginx routing by URL at layer 7, HTTPS at layer 6), and six "which layer?" questions check it stuck.
+
 ## How a level works
 
 1. **Read the problem:** the prompt, the requirements, the traffic mix, the goals (such as "p95 under 200 ms" or "99.9% of events arrive"), your budget in coins and the level's par: what the leanest build that holds costs.
-2. **Build:** tap **＋ Add** on any part of the board to open a picker of what goes there, with a search box. In story mode you also pick the technology each part runs, like Postgres or Cassandra, Nginx or an AWS NLB. In the practice worlds each tier offers its own parts: DNS failover, CDNs, L4 load balancers or reverse proxies, servers, connection poolers, caches, read replicas, shards, queues, staging, alerts, Kafka, warehouses and more. The picker also offers parts the level doesn't need. Some tiers have a socket where you plug in a design choice, like the database type, the partition key, which network zone gets a public address or where TLS ends. The budget is par plus about 25%, so guessing runs out of money.
+2. **Build:** tap **＋ Add** on any part of the board to open a picker of what goes there, with a search box. In story mode you also pick the technology each part runs, like Postgres or Cassandra, Nginx or an AWS NLB. Tap the × on a part to take it off. Security that lives on a connection is set on the connection itself: HTTPS on the customers' connection to your site, and mTLS on the calls between your services. In the practice worlds each tier offers its own parts: DNS failover, CDNs, L4 load balancers or reverse proxies, servers, connection poolers, caches, read replicas, shards, queues, staging, alerts, Kafka, warehouses and more. The picker also offers parts the level doesn't need. Some tiers have a socket where you plug in a design choice, like the database type, the partition key, which network zone gets a public address or where TLS ends. The budget is par plus about 25%, so guessing runs out of money.
 3. **Survive the waves:** each level has two or three waves of 30 simulated seconds, such as launch day, a traffic spike, a cache restart, a load balancer dying, a bad deploy or a port scan. Dots flow through the board, each tier shows its numbers ("4,600 / 5,000 req/s · 250 / 300 conns"), and if the build goes down you see when and why ("💥 Down at 0:12", with the cause and why your choice broke), pinned on the part of the board that broke. Fix it and run the wave again; the board keeps the numbers from the second it broke.
 4. **Pass the quiz:** three questions on the level's ideas. You need two right to clear the level, and you can retake it.
 
 The score is out of 100: 50 for the waves (full marks for holding a wave on the first try, less on later tries), 20 for a lean build (full marks at par, nothing at 30% over) and 30 for the quiz (first attempt). 90 or more earns three stars, 70 or more two, so three stars need a build close to par. **Senior mode** cuts the budget to par plus 10% and hides the hints and clues: a failure shows only the numbers on each tier. In story mode it also opens every part from level 1, so someone who knows the parts can build ahead.
 
-You don't need to know the words going in. Each level lists the terms it uses, every part and socket has a **What is it?** card (what it is, an everyday comparison, and when you'd use it), and if you're stuck, two **clues** read from the level's leanest build: first which tiers need parts, then which parts. The [glossary](src/content/glossary.ts) covers 120 terms, from monoliths, L4 vs L7 and 401 vs 403 to sagas, mTLS, partition keys and incident commanders, and the game shows it all at `/glossary`. The first level of every world is open from the start, so you can begin anywhere; the rest unlock once you clear the one before.
+You don't need to know the words going in. Each level lists the terms it uses, every part and socket has a **What is it?** card (what it is, an everyday comparison, and when you'd use it), and if you're stuck, two **clues** read from the level's leanest build: first which tiers need parts, then which parts. The [glossary](src/content/glossary.ts) covers 122 terms, from monoliths, L4 vs L7 and 401 vs 403 to sagas, mTLS, partition keys and incident commanders, and the game shows it all at `/glossary`. The first level of every world is open from the start, so you can begin anywhere; the rest unlock once you clear the one before.
 
 ## Story mode
 
@@ -117,6 +121,7 @@ npm run build
 - [x] Story mode: one company over 20 levels, from a monolith to many services, with security, logs and data from level 1
 - [x] Story mode built from an empty board: place every part in the flow yourself, with monthly sales and a hosting bill
 - [x] A parts picker on every part of the board, real technology to choose (Postgres, Cassandra, Nginx, Kafka and more), and errors pinned where they happen
+- [x] Start with the 7 layers; HTTPS and mTLS set on connections; take a part off with one tap
 - [ ] More deep levels on data and security
 
 ## License

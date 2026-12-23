@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { LayersCard } from "@/components/LayersCard";
 import { NextUp, ProgressSummary, WorldMap, type MapWorld } from "@/components/Progress";
 import { STORY_WORLD, levelBadge, levelName, levels, worlds } from "@/content/worlds";
 import type { GameLevel } from "@/game/level";
@@ -26,7 +27,7 @@ export default function Home() {
     name: world.name,
     tagline: world.tagline,
     coming: world.coming,
-    kicker: world.number === STORY_WORLD ? "Start here" : undefined,
+    kicker: world.number === STORY_WORLD ? "Then build" : undefined,
     chapters: world.chapters,
     levels: world.levels.map(mapLevel),
   }));
@@ -44,6 +45,7 @@ export default function Home() {
         </p>
       </header>
 
+      <LayersCard />
       <NextUp levels={playable} />
       <ProgressSummary ids={playable.map((level) => level.id)} />
 

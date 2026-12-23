@@ -1,7 +1,7 @@
 // Help for players who don't know the words yet: which glossary terms each part, socket and level
 // uses, and two clues per level, read from its leanest build.
 import type { GameLevel } from "@/game/level";
-import { FLOW_ROWS, homeRow } from "@/game/canvas";
+import { FLOW_ROWS, connectionOf, homeRow } from "@/game/canvas";
 import { kitFor, trayFor } from "@/game/play";
 import type { PartDef, Slot } from "@/game/types";
 import { termsIn, type Term } from "./glossary";
@@ -51,10 +51,16 @@ export function cluesFor(level: GameLevel): [string, string] {
   }
   const story = level.engine === "story";
   // Story mode's board is the request flow, so its clues name parts of the flow, not the engine's tiers.
+  // Security set on a connection, like HTTPS, is named by its connection, not by a row.
   const tiers = story
-    ? FLOW_ROWS.filter((row) => build.some(([id]) => homeRow(id) === row.id)).map((row) => row.label)
+    ? [
+        ...FLOW_ROWS.filter((row) => build.some(([id]) => !connectionOf(id) && homeRow(id) === row.id)).map((row) => row.label),
+        ...build.flatMap(([id]) => (connectionOf(id) ? [`the ${connectionOf(id)!.label.toLowerCase()}`] : [])),
+      ]
     : kit.tiers.filter((t) => build.some(([id]) => kit.parts[id]?.tier === t.id)).map((t) => t.label);
-  const parts = build.map(([id, n]) => `${kit.parts[id]?.name ?? id} ×${n}`);
+  const parts = build.map(([id, n]) =>
+    story && connectionOf(id) ? `${connectionOf(id)!.on} on the ${connectionOf(id)!.label.toLowerCase()}` : `${kit.parts[id]?.name ?? id} ×${n}`,
+  );
   const first = story
     ? `The leanest build adds parts in ${tiers.length > 1 ? "these places" : "this place"} in the flow: ${andList(tiers)}.${Object.keys(level.start).length > 0 ? " Everything you built last level is enough as it is." : ""}`
     : `The leanest build only adds parts to ${tiers.length > 1 ? "these tiers" : "this tier"} on the board: ${andList(tiers)}. Everything else is enough as it is.`;

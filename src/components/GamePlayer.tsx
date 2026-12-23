@@ -22,8 +22,12 @@ import {
   type LevelScore,
 } from "@/game/play";
 import {
+  CONNECTIONS,
+  LINK_PARTS,
   SLOT_HOST,
   boughtOn,
+  connectionOf,
+  secure,
   canvasSpend,
   carryOver,
   emptyCanvas,
@@ -38,11 +42,13 @@ import {
   unplace,
   wireBoard,
   type Canvas,
+  type ConnectionId,
 } from "@/game/canvas";
 import { KIND_OF, kindOn, kindsOf } from "@/game/kinds";
 import { storyKit } from "@/game/story-kit";
 import { RUN_SECONDS, type Board, type Frame, type Run, type Slot, type TierState } from "@/game/types";
 import { saveCanvas, saveSavings, useCarried } from "@/lib/canvas-store";
+import { LayersCard } from "./LayersCard";
 import { PartPicker, type PickerPart } from "./PartPicker";
 import { StoryBoard, canCount } from "./StoryBoard";
 import { saveResult, useProgress } from "@/lib/progress";
@@ -415,6 +421,102 @@ function SocketPicker({
   );
 }
 
+const CONNECTION_NOTES: Record<string, string> = {
+  customer:
+    "How customers' browsers talk to your site. Plain HTTP sends passwords and card numbers as readable text across every Wi-Fi network and router on the way. HTTPS encrypts it with TLS.",
+  services:
+    "How your services call each other inside your network. Plain calls trust anyone who gets inside. mTLS encrypts every call and makes both sides prove who they are, usually through a service mesh.",
+};
+
+/** The security on one connection: plain, or encrypted, and what runs it. */
+function ConnectionPanel({
+  id,
+  canvas,
+  loose,
+  left,
+  removable,
+  onSet,
+  onKind,
+  onExplain,
+  onClose,
+}: {
+  id: string;
+  canvas: Canvas;
+  loose?: string;
+  left: number;
+  removable: (part: string) => boolean;
+  onSet: (on: boolean) => void;
+  onKind: (kind: string) => void;
+  onExplain: (terms: Term[]) => void;
+  onClose: () => void;
+}) {
+  const connection = CONNECTIONS.find((c) => c.id === id)!;
+  const part = storyKit.parts[connection.part];
+  const on = (canvas.counts[connection.part] ?? 0) > 0;
+  const kinds = kindsOf(connection.part);
+  const kind = kindOn(canvas.kinds, connection.part);
+  const explain = partTerms(part);
+  const owned = (canvas.owned[connection.part] ?? 0) > 0;
+  return (
+    <section aria-label={`${connection.label} settings`} className="pop flex flex-col gap-2 rounded-xl border border-sky-300/50 bg-sky-300/5 p-3">
+      <div className="flex items-start justify-between gap-2">
+        <p className="font-medium">
+          <span aria-hidden="true">{on ? "🔒" : "🔓"} </span>
+          {connection.label}
+        </p>
+        <button type="button" onClick={onClose} aria-label="Close connection settings" className="rounded px-2 text-gray-400 active:bg-white/10">
+          ×
+        </button>
+      </div>
+      <p className="text-xs text-gray-300">{CONNECTION_NOTES[id]}</p>
+      {on && loose && <p className="text-sm text-amber-200">⚠️ Not working: {loose}</p>}
+      <div className="grid grid-cols-2 gap-2">
+        <button
+          type="button"
+          aria-pressed={!on}
+          disabled={on && !removable(connection.part)}
+          onClick={() => onSet(false)}
+          className={`${choice} ${!on ? "border-amber-300 bg-amber-300/10" : "border-white/15 bg-white/5"} disabled:opacity-40`}
+        >
+          <span className="block font-medium">🔓 {connection.off}</span>
+          <span className="block text-xs text-gray-400">{on && owned ? `Saves $${part.cost} a month` : "Free, not encrypted"}</span>
+        </button>
+        <button
+          type="button"
+          aria-pressed={on}
+          disabled={!on && part.cost > left}
+          onClick={() => onSet(true)}
+          className={`${choice} ${on ? "border-emerald-300 bg-emerald-300/10" : "border-white/15 bg-white/5"} disabled:opacity-40`}
+        >
+          <span className="block font-medium">🔒 {connection.on}</span>
+          <span className="block text-xs text-gray-400">${part.cost}, encrypted</span>
+        </button>
+      </div>
+      {on && kinds.length > 0 && (
+        <div className="flex flex-wrap gap-2" role="group" aria-label={`What runs the ${connection.on}`}>
+          {kinds.map((k) => (
+            <button
+              key={k.id}
+              type="button"
+              onClick={() => onKind(k.id)}
+              aria-pressed={kind?.id === k.id}
+              title={k.blurb}
+              className={`rounded-full border px-3 py-1 text-xs ${kind?.id === k.id ? "border-sky-300 bg-sky-300/15 text-sky-50" : "border-white/15 bg-white/5 text-gray-200"}`}
+            >
+              {k.name}
+            </button>
+          ))}
+        </div>
+      )}
+      {explain.length > 0 && (
+        <button type="button" onClick={() => onExplain(explain)} className="self-start px-1 text-sm text-sky-200 underline underline-offset-2">
+          ⓘ What is it?
+        </button>
+      )}
+    </section>
+  );
+}
+
 interface NodePanelProps {
   id: string;
   canvas: Canvas;
@@ -537,6 +639,7 @@ export function GamePlayer({ level, next }: { level: GameLevel; next?: NextLevel
   const [opening, setOpening] = useState<Canvas | undefined>(() => startCanvas(level));
   const [selected, setSelected] = useState<string | null>(null);
   const [adding, setAdding] = useState<string | null>(null);
+  const [linking, setLinking] = useState<string | null>(null);
   const [moving, setMoving] = useState(false);
   const [picking, setPicking] = useState<string | null>(null);
   const [runPhase, setRunPhase] = useState<RunPhase>("build");
@@ -624,7 +727,22 @@ export function GamePlayer({ level, next }: { level: GameLevel; next?: NextLevel
   // Parts that do nothing where they sit, with why, on the row they sit in.
   const problems: Record<string, string[]> = {};
   if (canvas && wiring)
-    for (const id of loose) (problems[canvas.rows?.[id] ?? homeRow(id)] ??= []).push(`${kit.parts[id].name}: ${wiring.loose[id]}`);
+    for (const id of loose.filter((id) => !LINK_PARTS.includes(id)))
+      (problems[canvas.rows?.[id] ?? homeRow(id)] ??= []).push(`${kit.parts[id].name}: ${wiring.loose[id]}`);
+  // A part you bought this month always comes off. One you already had comes off only when you pay for it monthly.
+  const removable = (id: string) => (canvas?.counts[id] ?? 0) > (monthly ? 0 : (canvas?.owned[id] ?? 0));
+  const connections = CONNECTIONS.map((c) => {
+    const on = (canvas?.counts[c.part] ?? 0) > 0;
+    return {
+      id: c.id,
+      label: c.label,
+      on,
+      text: on ? c.on : c.off,
+      ...(on && kindOf(c.part) ? { kind: kindOf(c.part)!.name } : {}),
+      ...(on && wiring?.loose[c.part] ? { loose: wiring.loose[c.part] } : {}),
+      shown: on || tray.parts.includes(c.part),
+    };
+  });
   // Where the last run broke, pinned on that part of the board. Senior mode shows only the numbers.
   const brokeRow = run && !run.passed && runPhase !== "running" && !senior ? (run.where ?? firstOver(kit, run)) : undefined;
   const broke = brokeRow && run?.cause ? { row: brokeRow, text: run.cause } : undefined;
@@ -665,13 +783,30 @@ export function GamePlayer({ level, next }: { level: GameLevel; next?: NextLevel
 
   function tapPart(id: string) {
     setMoving(false);
+    setLinking(null);
     setSelected((s) => (s === id ? null : id));
+  }
+
+  /** Take one copy of a part off the board. */
+  function takeOff(id: string) {
+    if ((canvas?.counts[id] ?? 0) <= 1) {
+      setSelected((s) => (s === id ? null : s));
+      setMoving(false);
+    }
+    edit((c) => unplace(c, id));
+  }
+
+  function tapConnection(id: string) {
+    setMoving(false);
+    setSelected(null);
+    setLinking((l) => (l === id ? null : id));
   }
 
   /** Open the picker for one part of the board. */
   function openPicker(place: string) {
     setMoving(false);
     setSelected(null);
+    setLinking(null);
     setPicking(null);
     setAdding(place);
   }
@@ -686,7 +821,7 @@ export function GamePlayer({ level, next }: { level: GameLevel; next?: NextLevel
 
   /** What the picker offers for one place: what works there first, then, in story mode, everything else. */
   function pickerParts(place: string): PickerPart[] {
-    const ids = story ? tray.parts : tray.parts.filter((id) => kit.parts[id]?.tier === place);
+    const ids = story ? tray.parts.filter((id) => !LINK_PARTS.includes(id)) : tray.parts.filter((id) => kit.parts[id]?.tier === place);
     return ids
       .filter((id, i) => ids.indexOf(id) === i && kit.parts[id])
       .map((id) => {
@@ -778,6 +913,7 @@ export function GamePlayer({ level, next }: { level: GameLevel; next?: NextLevel
     setBoard(boardFor(level, opening));
     setSelected(null);
     setAdding(null);
+    setLinking(null);
     setMoving(false);
     setRun(null);
     setRunPhase("build");
@@ -816,6 +952,7 @@ export function GamePlayer({ level, next }: { level: GameLevel; next?: NextLevel
           <p className="font-mono text-xs uppercase tracking-widest text-amber-300">
             {level.engine === "story" ? `Rootcart · ${level.users}` : "The interviewer says"}
           </p>
+          {level.engine === "story" && level.number === 1 && <LayersCard compact />}
           <p className="text-lg font-medium">“{level.prompt}”</p>
           <p className="text-gray-300">{level.brief}</p>
           <ul className="flex flex-col gap-1 text-sm text-gray-300" aria-label="Requirements">
@@ -829,7 +966,7 @@ export function GamePlayer({ level, next }: { level: GameLevel; next?: NextLevel
                 ? carried
                   ? "Your system from the last level is on the board. Grow it to fit this month. "
                   : "Your board starts empty, so build up the system this level needs first. "
-                : "Your board starts empty. Tap ＋ Add on a part of the flow, from the edge where customers arrive down to the database, and pick what goes there and the technology it runs, like Postgres or Nginx. A part only works where it belongs. "}
+                : "Your board starts empty. Tap ＋ Add on a part of the flow, from the edge where customers arrive down to the database, and pick what goes there and the technology it runs, like Postgres or Nginx. A part only works where it belongs. Security like HTTPS is set on the connection itself: tap it. "}
               {level.musts.length > 0
                 ? `A senior reviewer fails the design on the spot without: ${level.musts.map((id) => kit.parts[id]?.name ?? id).join(", ")}.`
                 : "A senior reviewer still checks every design before it ships."}
@@ -967,10 +1104,28 @@ export function GamePlayer({ level, next }: { level: GameLevel; next?: NextLevel
                 kindOf={kindOf}
                 problems={problems}
                 broke={broke}
+                removable={removable}
+                connections={connections}
+                selectedConnection={linking}
                 onAdd={openPicker}
                 onRow={tapRow}
                 onPart={tapPart}
+                onRemove={takeOff}
+                onConnection={tapConnection}
               />
+              {editable && linking && (
+                <ConnectionPanel
+                  id={linking}
+                  canvas={canvas}
+                  loose={wiring.loose[CONNECTIONS.find((c) => c.id === linking)!.part]}
+                  left={left}
+                  removable={removable}
+                  onSet={(on) => edit((c) => secure(c, linking as ConnectionId, on))}
+                  onKind={(kind) => edit((c) => setKind(c, CONNECTIONS.find((x) => x.id === linking)!.part, kind))}
+                  onExplain={setSheet}
+                  onClose={() => setLinking(null)}
+                />
+              )}
               {editable && selected && (
                 <NodePanel
                   id={selected}
@@ -982,10 +1137,7 @@ export function GamePlayer({ level, next }: { level: GameLevel; next?: NextLevel
                   slots={settingsByPart[selected] ?? []}
                   board={board}
                   onMore={() => edit((c) => putIn(c, selected))}
-                  onLess={() => {
-                    if ((canvas.counts[selected] ?? 0) <= 1) setSelected(null);
-                    edit((c) => unplace(c, selected));
-                  }}
+                  onLess={() => takeOff(selected)}
                   onMove={() => setMoving((m) => !m)}
                   onKind={(kind) => edit((c) => setKind(c, selected, kind))}
                   onPick={(slot) => setPicking((p) => (p === slot ? null : slot))}
@@ -1050,6 +1202,8 @@ export function GamePlayer({ level, next }: { level: GameLevel; next?: NextLevel
               withKinds={story}
               kindOf={(part) => kindOf(part)}
               onAdd={addPart}
+              removable={story ? removable : (id) => (board.bought[id] ?? 0) > 0}
+              onRemove={(id) => (story ? takeOff(id) : remove(id))}
               onExplain={setSheet}
               onClose={() => setAdding(null)}
             />
@@ -1076,7 +1230,7 @@ export function GamePlayer({ level, next }: { level: GameLevel; next?: NextLevel
                       <button
                         key={id}
                         type="button"
-                        onClick={() => openPicker(story ? homeRow(id) : kit.parts[id].tier)}
+                        onClick={() => (story && connectionOf(id) ? tapConnection(connectionOf(id)!.id) : openPicker(story ? homeRow(id) : kit.parts[id].tier))}
                         aria-label={`Find ${kit.parts[id].name}`}
                         className="flex items-center gap-1 rounded-full border border-amber-300/50 bg-amber-300/10 px-3 py-1 text-xs text-amber-100"
                       >
