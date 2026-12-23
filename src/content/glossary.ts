@@ -86,6 +86,24 @@ export const glossary: Term[] = [
 
   // Web
   {
+    id: "osi",
+    term: "OSI model (the 7 layers)",
+    group: "Basics",
+    what: "A way of naming the steps a request takes: application, presentation, session, transport, network, data link and physical. Each layer wraps the message on the way down and unwraps it on the way up.",
+    like: "Writing a letter, sealing it, addressing it, and handing it to the mail truck, then the same steps in reverse at the other end.",
+    when: "Whenever someone says L4 or L7: it tells you what a part can see and decide on.",
+    match: /\bOSI\b|7 layers|seven layers/i,
+  },
+  {
+    id: "tcp-udp",
+    term: "TCP vs UDP",
+    group: "Basics",
+    what: "The two transport protocols, layer 4. TCP checks that every piece arrives, in order, and resends what's lost. UDP sends and moves on, so it's faster but can drop pieces.",
+    like: "Tracked, signed-for mail against a postcard.",
+    when: "TCP for web pages, payments and anything that must be complete. UDP for video calls and games, where late is as bad as lost.",
+    match: /\bTCP\b|\bUDP\b/,
+  },
+  {
     id: "dns",
     term: "DNS",
     group: "Web",

@@ -36,6 +36,9 @@ export interface PartPickerProps {
   /** The technology each part on the board runs as. */
   kindOf: (part: string) => Kind | undefined;
   onAdd: (part: string, kind?: string) => void;
+  /** Whether one copy of a part can come off now. */
+  removable: (part: string) => boolean;
+  onRemove: (part: string) => void;
   onExplain: (terms: Term[]) => void;
   onClose: () => void;
 }
@@ -47,7 +50,7 @@ const matches = (part: PartDef, query: string) => {
   return words.includes(q);
 };
 
-export function PartPicker({ kit, place, parts, left, withKinds, kindOf, onAdd, onExplain, onClose }: PartPickerProps) {
+export function PartPicker({ kit, place, parts, left, withKinds, kindOf, onAdd, removable, onRemove, onExplain, onClose }: PartPickerProps) {
   const [query, setQuery] = useState("");
   const shown = parts.filter((p) => kit.parts[p.id] && matches(kit.parts[p.id], query));
   const searching = query.trim() !== "";
@@ -115,6 +118,16 @@ export function PartPicker({ kit, place, parts, left, withKinds, kindOf, onAdd, 
           <p className="text-[11px] text-gray-400">Every copy runs the same technology. Change it from the part on the board.</p>
         )}
         {tooDear && !entry.full && <p className="text-[11px] text-red-200">Not enough cash left.</p>}
+        {entry.count > 0 && removable(entry.id) && (
+          <button
+            type="button"
+            onClick={() => onRemove(entry.id)}
+            aria-label={entry.count > 1 ? `Take one ${part.name} off` : `Take ${part.name} off`}
+            className="self-start rounded-lg border border-red-300/50 px-3 py-1 text-xs text-red-100 active:bg-red-400/20"
+          >
+            {entry.count > 1 ? "Take one off" : "Take it off"}
+          </button>
+        )}
         {explain.length > 0 && (
           <button
             type="button"
@@ -152,14 +165,14 @@ export function PartPicker({ kit, place, parts, left, withKinds, kindOf, onAdd, 
         <div className="flex flex-col gap-3 overflow-y-auto">
           {here.length > 0 && (
             <div className="flex flex-col gap-2">
-              <p className="font-mono text-[11px] uppercase tracking-widest text-emerald-200">{searching ? "Matches" : `Works in ${place}`}</p>
+              <p className="text-[13px] text-emerald-200 font-medium">{searching ? "Matches" : `Works in ${place}`}</p>
               <ul className="flex flex-col gap-2">{here.map(item)}</ul>
             </div>
           )}
           {here.length === 0 && <p className="text-sm text-gray-400">{searching ? "No part matches that." : "Nothing in your parts works here yet."}</p>}
           {rest.length > 0 && (
             <details className="flex flex-col gap-2">
-              <summary className="cursor-pointer font-mono text-[11px] uppercase tracking-widest text-gray-400">Every other part ({rest.length})</summary>
+              <summary className="cursor-pointer text-[13px] text-gray-400 font-medium">Every other part ({rest.length})</summary>
               <ul className="mt-2 flex flex-col gap-2">{rest.map(item)}</ul>
             </details>
           )}

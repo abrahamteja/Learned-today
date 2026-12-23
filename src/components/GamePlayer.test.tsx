@@ -244,9 +244,14 @@ describe("GamePlayer", () => {
   describe("story mode board", () => {
     const put = (part: string, row: string) => buy(row, part);
     const tapPart = (id: string) => fireEvent.click(screen.getByTestId(`part-${id}`));
+    const https = () => {
+      click("Customer connection: Plain HTTP");
+      click(/^🔒 HTTPS/);
+      click("Close connection settings");
+    };
     const launchDay = () => {
       put("DNS", "Edge");
-      put("HTTPS certificate", "Edge");
+      https();
       put("App server", "Services");
       put("Database", "Database");
       put("Backups", "Database");
@@ -324,11 +329,45 @@ describe("GamePlayer", () => {
       expect(within(works).queryByTestId("pick-dns")).toBeNull();
       // A database comes as SQL or NoSQL, each named.
       for (const name of ["Postgres", "MySQL", "MongoDB", "Cassandra"]) expect(within(dialog).getByRole("button", { name: `Add Database: ${name}` })).toBeTruthy();
-      fireEvent.change(within(dialog).getByRole("searchbox", { name: "Search parts" }), { target: { value: "https" } });
-      expect(within(dialog).getByTestId("pick-tls")).toBeTruthy();
+      fireEvent.change(within(dialog).getByRole("searchbox", { name: "Search parts" }), { target: { value: "backup" } });
+      expect(within(dialog).getByTestId("pick-backups")).toBeTruthy();
       expect(within(dialog).queryByTestId("pick-db")).toBeNull();
       click("Done");
       expect(screen.queryByRole("dialog")).toBeNull();
+    });
+
+    it("takes a part off with one tap, and gives the cash back", () => {
+      render(<GamePlayer level={getLevel("story-1")!} />);
+      click("Start wave 1 ▶");
+      put("App server", "Services");
+      expect(screen.getByTestId("coins").textContent).toBe("$350");
+      click("Take App server off");
+      expect(screen.queryByTestId("part-server")).toBeNull();
+      expect(screen.getByTestId("coins").textContent).toBe("$450");
+      // The picker can take it off too.
+      put("App server", "Services");
+      click("Add to Services");
+      fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Take App server off" }));
+      click("Done");
+      expect(screen.queryByTestId("part-server")).toBeNull();
+    });
+
+    it("sets HTTPS on the customer connection, not as a box in a row", () => {
+      render(<GamePlayer level={getLevel("story-1")!} />);
+      click("Start wave 1 ▶");
+      expect(screen.getByTestId("link-customer").textContent).toMatch(/Plain HTTP/);
+      click("Add to Edge");
+      expect(within(screen.getByRole("dialog")).queryByTestId("pick-tls")).toBeNull();
+      click("Done");
+      https();
+      expect(screen.getByTestId("link-customer").textContent).toMatch(/HTTPS · Let's Encrypt/);
+      expect(screen.getByTestId("coins").textContent).toBe("$430");
+      expect(screen.queryByTestId("part-tls")).toBeNull();
+      // With nothing for customers to connect to yet, it says so on the connection.
+      expect(screen.getByTestId("link-customer").parentElement!.textContent).toMatch(/needs something customers connect to/);
+      click("Customer connection: HTTPS");
+      click(/^🔓 Plain HTTP/);
+      expect(screen.getByTestId("coins").textContent).toBe("$450");
     });
 
     it("shows the technology on the part, and lets you change it", () => {

@@ -22,8 +22,12 @@ import {
   type LevelScore,
 } from "@/game/play";
 import {
+  CONNECTIONS,
+  LINK_PARTS,
   SLOT_HOST,
   boughtOn,
+  connectionOf,
+  secure,
   canvasSpend,
   carryOver,
   emptyCanvas,
@@ -38,11 +42,13 @@ import {
   unplace,
   wireBoard,
   type Canvas,
+  type ConnectionId,
 } from "@/game/canvas";
 import { KIND_OF, kindOn, kindsOf } from "@/game/kinds";
 import { storyKit } from "@/game/story-kit";
 import { RUN_SECONDS, type Board, type Frame, type Run, type Slot, type TierState } from "@/game/types";
 import { saveCanvas, saveSavings, useCarried } from "@/lib/canvas-store";
+import { LayersCard } from "./LayersCard";
 import { PartPicker, type PickerPart } from "./PartPicker";
 import { StoryBoard, canCount } from "./StoryBoard";
 import { saveResult, useProgress } from "@/lib/progress";
@@ -57,10 +63,10 @@ const lowerFirst = (text: string) => text.replace(/^[A-Z](?=[a-z])/, (c) => c.to
 const TICK_MS = 140;
 
 const stateStyle: Record<TierState, string> = {
-  missing: "border-dashed border-white/15",
-  idle: "border-white/15 bg-white/5",
-  ok: "border-emerald-400/60 bg-emerald-400/5",
-  hot: "border-amber-300/80 bg-amber-300/10",
+  missing: "border-transparent bg-white/[0.03]",
+  idle: "border-transparent bg-white/[0.06]",
+  ok: "border-emerald-400/50 bg-emerald-400/[0.06]",
+  hot: "border-amber-300/70 bg-amber-300/10",
   over: "border-red-400 bg-red-400/10 shake",
 };
 const dotColor: Record<TierState, string> = {
@@ -71,11 +77,14 @@ const dotColor: Record<TierState, string> = {
   over: "bg-red-400",
 };
 
-const card = "flex flex-col gap-3 rounded-xl border border-white/15 bg-white/5 p-4";
+const card = "flex flex-col gap-3 rounded-2xl bg-white/[0.06] p-4";
+/** An inset group, like a settings list: one soft surface, rows split by hairlines. */
+const group = "flex flex-col divide-y divide-white/10 overflow-hidden rounded-2xl bg-white/[0.06]";
+const summary = "flex cursor-pointer list-none items-center justify-between px-4 py-3 text-[15px] text-gray-100 [&::-webkit-details-marker]:hidden";
 const primary =
-  "rounded-xl bg-emerald-500 p-3 text-center font-semibold text-gray-950 active:bg-emerald-400 disabled:opacity-40";
-const secondary = "rounded-xl border border-white/15 p-3 font-medium active:bg-white/10";
-const choice = "rounded-xl border p-3 text-left";
+  "rounded-2xl bg-emerald-400 px-4 py-3.5 text-center text-[17px] font-semibold text-gray-950 active:bg-emerald-300 disabled:opacity-40";
+const secondary = "rounded-2xl bg-white/10 px-4 py-3 text-[15px] font-medium text-gray-100 active:bg-white/15";
+const choice = "rounded-2xl border p-3 text-left";
 const emptyBoard = (): Board => ({ bought: {}, choices: {} });
 
 /**
@@ -199,15 +208,15 @@ function BoardView({ level, board, wave, editable, frame, meters, staleMeters, r
     const state: TierState = broken ? "over" : frame ? (frame.state[tierId] ?? "idle") : placed ? "idle" : "missing";
     const buyable = parts.some((part) => offered.has(part.id) && trayFor(level, wave).includes(part.id));
     return (
-      <div className={`rounded-xl border p-3 transition-colors ${stateStyle[state]}`} data-testid={`tier-${tierId}`} data-state={state}>
-        <div className="mb-2 flex items-center justify-between gap-2">
-          <p className="font-mono text-[11px] uppercase tracking-widest text-gray-400">{label}</p>
+      <div className={`rounded-2xl border p-3 transition-colors ${stateStyle[state]}`} data-testid={`tier-${tierId}`} data-state={state}>
+        <div className="mb-2 flex min-h-8 items-center justify-between gap-2">
+          <p className="text-[13px] font-semibold text-gray-300">{label}</p>
           {editable && buyable && (
             <button
               type="button"
               onClick={() => onAdd(tierId)}
               aria-label={`Add to ${label}`}
-              className="rounded-full border border-emerald-300/60 bg-emerald-300/10 px-3 py-1 text-xs font-medium text-emerald-100 active:bg-emerald-300/25"
+              className="-mr-1 rounded-lg px-2 py-1.5 text-[15px] font-medium text-emerald-300 active:bg-white/10"
             >
               ＋ Add
             </button>
@@ -415,6 +424,102 @@ function SocketPicker({
   );
 }
 
+const CONNECTION_NOTES: Record<string, string> = {
+  customer:
+    "How customers' browsers talk to your site. Plain HTTP sends passwords and card numbers as readable text across every Wi-Fi network and router on the way. HTTPS encrypts it with TLS.",
+  services:
+    "How your services call each other inside your network. Plain calls trust anyone who gets inside. mTLS encrypts every call and makes both sides prove who they are, usually through a service mesh.",
+};
+
+/** The security on one connection: plain, or encrypted, and what runs it. */
+function ConnectionPanel({
+  id,
+  canvas,
+  loose,
+  left,
+  removable,
+  onSet,
+  onKind,
+  onExplain,
+  onClose,
+}: {
+  id: string;
+  canvas: Canvas;
+  loose?: string;
+  left: number;
+  removable: (part: string) => boolean;
+  onSet: (on: boolean) => void;
+  onKind: (kind: string) => void;
+  onExplain: (terms: Term[]) => void;
+  onClose: () => void;
+}) {
+  const connection = CONNECTIONS.find((c) => c.id === id)!;
+  const part = storyKit.parts[connection.part];
+  const on = (canvas.counts[connection.part] ?? 0) > 0;
+  const kinds = kindsOf(connection.part);
+  const kind = kindOn(canvas.kinds, connection.part);
+  const explain = partTerms(part);
+  const owned = (canvas.owned[connection.part] ?? 0) > 0;
+  return (
+    <section aria-label={`${connection.label} settings`} className="pop flex flex-col gap-2 rounded-xl border border-sky-300/50 bg-sky-300/5 p-3">
+      <div className="flex items-start justify-between gap-2">
+        <p className="font-medium">
+          <span aria-hidden="true">{on ? "🔒" : "🔓"} </span>
+          {connection.label}
+        </p>
+        <button type="button" onClick={onClose} aria-label="Close connection settings" className="rounded px-2 text-gray-400 active:bg-white/10">
+          ×
+        </button>
+      </div>
+      <p className="text-xs text-gray-300">{CONNECTION_NOTES[id]}</p>
+      {on && loose && <p className="text-sm text-amber-200">⚠️ Not working: {loose}</p>}
+      <div className="grid grid-cols-2 gap-2">
+        <button
+          type="button"
+          aria-pressed={!on}
+          disabled={on && !removable(connection.part)}
+          onClick={() => onSet(false)}
+          className={`${choice} ${!on ? "border-amber-300 bg-amber-300/10" : "border-white/15 bg-white/5"} disabled:opacity-40`}
+        >
+          <span className="block font-medium">🔓 {connection.off}</span>
+          <span className="block text-xs text-gray-400">{on && owned ? `Saves $${part.cost} a month` : "Free, not encrypted"}</span>
+        </button>
+        <button
+          type="button"
+          aria-pressed={on}
+          disabled={!on && part.cost > left}
+          onClick={() => onSet(true)}
+          className={`${choice} ${on ? "border-emerald-300 bg-emerald-300/10" : "border-white/15 bg-white/5"} disabled:opacity-40`}
+        >
+          <span className="block font-medium">🔒 {connection.on}</span>
+          <span className="block text-xs text-gray-400">${part.cost}, encrypted</span>
+        </button>
+      </div>
+      {on && kinds.length > 0 && (
+        <div className="flex flex-wrap gap-2" role="group" aria-label={`What runs the ${connection.on}`}>
+          {kinds.map((k) => (
+            <button
+              key={k.id}
+              type="button"
+              onClick={() => onKind(k.id)}
+              aria-pressed={kind?.id === k.id}
+              title={k.blurb}
+              className={`rounded-full border px-3 py-1 text-xs ${kind?.id === k.id ? "border-sky-300 bg-sky-300/15 text-sky-50" : "border-white/15 bg-white/5 text-gray-200"}`}
+            >
+              {k.name}
+            </button>
+          ))}
+        </div>
+      )}
+      {explain.length > 0 && (
+        <button type="button" onClick={() => onExplain(explain)} className="self-start px-1 text-sm text-sky-200 underline underline-offset-2">
+          ⓘ What is it?
+        </button>
+      )}
+    </section>
+  );
+}
+
 interface NodePanelProps {
   id: string;
   canvas: Canvas;
@@ -537,6 +642,7 @@ export function GamePlayer({ level, next }: { level: GameLevel; next?: NextLevel
   const [opening, setOpening] = useState<Canvas | undefined>(() => startCanvas(level));
   const [selected, setSelected] = useState<string | null>(null);
   const [adding, setAdding] = useState<string | null>(null);
+  const [linking, setLinking] = useState<string | null>(null);
   const [moving, setMoving] = useState(false);
   const [picking, setPicking] = useState<string | null>(null);
   const [runPhase, setRunPhase] = useState<RunPhase>("build");
@@ -624,7 +730,22 @@ export function GamePlayer({ level, next }: { level: GameLevel; next?: NextLevel
   // Parts that do nothing where they sit, with why, on the row they sit in.
   const problems: Record<string, string[]> = {};
   if (canvas && wiring)
-    for (const id of loose) (problems[canvas.rows?.[id] ?? homeRow(id)] ??= []).push(`${kit.parts[id].name}: ${wiring.loose[id]}`);
+    for (const id of loose.filter((id) => !LINK_PARTS.includes(id)))
+      (problems[canvas.rows?.[id] ?? homeRow(id)] ??= []).push(`${kit.parts[id].name}: ${wiring.loose[id]}`);
+  // A part you bought this month always comes off. One you already had comes off only when you pay for it monthly.
+  const removable = (id: string) => (canvas?.counts[id] ?? 0) > (monthly ? 0 : (canvas?.owned[id] ?? 0));
+  const connections = CONNECTIONS.map((c) => {
+    const on = (canvas?.counts[c.part] ?? 0) > 0;
+    return {
+      id: c.id,
+      label: c.label,
+      on,
+      text: on ? c.on : c.off,
+      ...(on && kindOf(c.part) ? { kind: kindOf(c.part)!.name } : {}),
+      ...(on && wiring?.loose[c.part] ? { loose: wiring.loose[c.part] } : {}),
+      shown: on || tray.parts.includes(c.part),
+    };
+  });
   // Where the last run broke, pinned on that part of the board. Senior mode shows only the numbers.
   const brokeRow = run && !run.passed && runPhase !== "running" && !senior ? (run.where ?? firstOver(kit, run)) : undefined;
   const broke = brokeRow && run?.cause ? { row: brokeRow, text: run.cause } : undefined;
@@ -665,13 +786,30 @@ export function GamePlayer({ level, next }: { level: GameLevel; next?: NextLevel
 
   function tapPart(id: string) {
     setMoving(false);
+    setLinking(null);
     setSelected((s) => (s === id ? null : id));
+  }
+
+  /** Take one copy of a part off the board. */
+  function takeOff(id: string) {
+    if ((canvas?.counts[id] ?? 0) <= 1) {
+      setSelected((s) => (s === id ? null : s));
+      setMoving(false);
+    }
+    edit((c) => unplace(c, id));
+  }
+
+  function tapConnection(id: string) {
+    setMoving(false);
+    setSelected(null);
+    setLinking((l) => (l === id ? null : id));
   }
 
   /** Open the picker for one part of the board. */
   function openPicker(place: string) {
     setMoving(false);
     setSelected(null);
+    setLinking(null);
     setPicking(null);
     setAdding(place);
   }
@@ -686,7 +824,7 @@ export function GamePlayer({ level, next }: { level: GameLevel; next?: NextLevel
 
   /** What the picker offers for one place: what works there first, then, in story mode, everything else. */
   function pickerParts(place: string): PickerPart[] {
-    const ids = story ? tray.parts : tray.parts.filter((id) => kit.parts[id]?.tier === place);
+    const ids = story ? tray.parts.filter((id) => !LINK_PARTS.includes(id)) : tray.parts.filter((id) => kit.parts[id]?.tier === place);
     return ids
       .filter((id, i) => ids.indexOf(id) === i && kit.parts[id])
       .map((id) => {
@@ -778,6 +916,7 @@ export function GamePlayer({ level, next }: { level: GameLevel; next?: NextLevel
     setBoard(boardFor(level, opening));
     setSelected(null);
     setAdding(null);
+    setLinking(null);
     setMoving(false);
     setRun(null);
     setRunPhase("build");
@@ -812,123 +951,161 @@ export function GamePlayer({ level, next }: { level: GameLevel; next?: NextLevel
       <Track level={level} phase={phase} wave={wave} />
 
       {phase === "intro" && (
-        <section className={card} aria-label="The problem">
-          <p className="font-mono text-xs uppercase tracking-widest text-amber-300">
-            {level.engine === "story" ? `Rootcart · ${level.users}` : "The interviewer says"}
-          </p>
-          <p className="text-lg font-medium">“{level.prompt}”</p>
-          <p className="text-gray-300">{level.brief}</p>
-          <ul className="flex flex-col gap-1 text-sm text-gray-300" aria-label="Requirements">
+        <section className="flex flex-col gap-6" aria-label="The problem">
+          {level.engine === "story" && level.number === 1 && <LayersCard compact />}
+          <div className="flex flex-col gap-2">
+            <p className="text-[13px] font-medium text-amber-300">{level.engine === "story" ? `Rootcart · ${level.users}` : "The interviewer says"}</p>
+            <p className="text-xl font-semibold leading-snug tracking-tight text-gray-50">“{level.prompt}”</p>
+            <p className="text-[15px] leading-relaxed text-gray-300">{level.brief}</p>
+          </div>
+
+          <ul className={group} aria-label="Requirements">
             {level.facts.map((fact) => (
-              <li key={fact}>· {fact}</li>
-            ))}
-          </ul>
-          {level.engine === "story" && (
-            <p className="text-sm text-gray-300">
-              {level.number > 1
-                ? carried
-                  ? "Your system from the last level is on the board. Grow it to fit this month. "
-                  : "Your board starts empty, so build up the system this level needs first. "
-                : "Your board starts empty. Tap ＋ Add on a part of the flow, from the edge where customers arrive down to the database, and pick what goes there and the technology it runs, like Postgres or Nginx. A part only works where it belongs. "}
-              {level.musts.length > 0
-                ? `A senior reviewer fails the design on the spot without: ${level.musts.map((id) => kit.parts[id]?.name ?? id).join(", ")}.`
-                : "A senior reviewer still checks every design before it ships."}
-            </p>
-          )}
-          {story && (
-            <p className="rounded-xl border border-amber-300/40 bg-amber-300/5 p-3 text-sm text-amber-100" data-testid="cash-note">
-              {senior
-                ? `💰 Senior mode: a fixed $${budget} to spend.`
-                : `💰 This month's sales: $${sales}.${running ? ` Running what you've built costs $${running} a month.` : ""}${savings > 0 ? ` You saved $${savings}.` : ""} That leaves $${budget} to grow the system.`}
-            </p>
-          )}
-          <ul className="flex flex-wrap gap-2" aria-label="Goals">
-            {goalsOf(level, senior).map((goal) => (
-              <li key={goal} className="rounded-full bg-emerald-400/10 px-3 py-1 font-mono text-xs text-emerald-200">
-                {goal}
+              <li key={fact} className="px-4 py-3 text-[15px] text-gray-100">
+                {fact}
               </li>
             ))}
           </ul>
-          <div className="flex flex-col gap-2" aria-label="Terms in this level">
-            <p className="text-sm text-gray-300">New to these? Tap a term to see what it is and when you&apos;d use it.</p>
-            <ul className="flex flex-wrap gap-2">
-              {terms.map((t) => (
-                <li key={t.id}>
-                  <button type="button" onClick={() => setSheet([t])} className="rounded-full border border-sky-300/40 bg-sky-300/5 px-3 py-1 text-xs text-sky-100">
-                    {t.term}
-                  </button>
+
+          <div className="flex flex-col gap-3">
+            {story && (
+              <p className="text-[15px] text-gray-100" data-testid="cash-note">
+                {senior
+                  ? `💰 Senior mode: a fixed $${budget} to spend.`
+                  : `💰 This month's sales: $${sales}.${running ? ` Running what you've built costs $${running} a month.` : ""}${savings > 0 ? ` You saved $${savings}.` : ""} That leaves $${budget} to grow the system.`}
+              </p>
+            )}
+            <ul className="flex flex-wrap gap-x-3 gap-y-1 text-[13px] text-emerald-200" aria-label="Goals">
+              {goalsOf(level, senior).map((goal) => (
+                <li key={goal} className="flex items-center gap-1">
+                  <span aria-hidden="true" className="text-emerald-400">✓</span>
+                  {goal}
                 </li>
               ))}
             </ul>
+            {level.engine === "story" && (
+              <p className="text-[13px] leading-relaxed text-gray-400">
+                {level.number > 1
+                  ? carried
+                    ? "Your system from the last level is on the board. Grow it to fit this month. "
+                    : "Your board starts empty, so build up the system this level needs first. "
+                  : "Your board starts empty. Tap Add on any part of the flow to put something there, and tap the customer connection to turn on HTTPS. A part only works where it belongs. "}
+                {level.musts.length > 0
+                  ? `A senior reviewer fails the design on the spot without: ${level.musts.map((id) => kit.parts[id]?.name ?? id).join(", ")}.`
+                  : "A senior reviewer still checks every design before it ships."}
+              </p>
+            )}
           </div>
-          <p className="text-sm text-gray-400">
-            Survive {level.waves.length} waves by building on the board, then answer {Math.ceil(level.quiz.length * QUIZ_PASS)} of {level.quiz.length} questions to clear the level.
-            Par is ${level.par}, the leanest build that holds every wave. Three stars need a build close to par.
-          </p>
-          <button
-            type="button"
-            role="switch"
-            aria-checked={senior}
-            onClick={() => setSeniorMode(!senior)}
-            className={`flex items-center justify-between rounded-xl border p-3 text-left text-sm ${senior ? "border-sky-300 bg-sky-300/10" : "border-white/15 bg-white/5"}`}
-          >
-            <span>
-              <span className="font-medium">🎓 Senior mode</span>
-              <span className="block text-xs text-gray-400">
-                {story ? "Every part is open from the start. " : ""}Budget is par plus 10%, and failures show only the numbers, not the reasons.
-              </span>
-            </span>
-            <span className="font-mono text-xs">{senior ? "On" : "Off"}</span>
-          </button>
-          <button type="button" className={primary} onClick={begin}>
-            Start wave 1 ▶
-          </button>
+
+          <div className={group}>
+            <details className="group/terms" aria-label="Terms in this level">
+              <summary className={summary}>
+                <span>Terms in this level</span>
+                <span className="text-gray-500">{terms.length} ›</span>
+              </summary>
+              <div className="flex flex-col gap-3 px-4 pb-4">
+                <p className="text-[13px] text-gray-400">New to these? Tap a term to see what it is and when you&apos;d use it.</p>
+                <ul className="flex flex-wrap gap-2">
+                  {terms.map((t) => (
+                    <li key={t.id}>
+                      <button type="button" onClick={() => setSheet([t])} className="rounded-full bg-white/10 px-3 py-1.5 text-[13px] text-gray-100 active:bg-white/20">
+                        {t.term}
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            </details>
+            <details>
+              <summary className={summary}>
+                <span>Scoring and Senior mode</span>
+                <span className="text-gray-500">{senior ? "Senior ›" : "›"}</span>
+              </summary>
+              <div className="flex flex-col gap-3 px-4 pb-4">
+                <p className="text-[13px] leading-relaxed text-gray-400">
+                  Survive {level.waves.length} waves by building on the board, then answer {Math.ceil(level.quiz.length * QUIZ_PASS)} of {level.quiz.length} questions to clear the level.
+                  Par is ${level.par}, the leanest build that holds every wave. Three stars need a build close to par.
+                </p>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={senior}
+                  onClick={() => setSeniorMode(!senior)}
+                  className="flex items-center justify-between gap-3 text-left"
+                >
+                  <span>
+                    <span className="text-[15px] font-medium text-gray-50">🎓 Senior mode</span>
+                    <span className="block text-[13px] text-gray-400">
+                      {story ? "Every part is open from the start. " : ""}Budget is par plus 10%, and failures show only the numbers, not the reasons.
+                    </span>
+                  </span>
+                  <span aria-hidden="true" className={`flex h-7 w-12 shrink-0 items-center rounded-full p-0.5 transition-colors ${senior ? "bg-emerald-400" : "bg-white/20"}`}>
+                    <span className={`h-6 w-6 rounded-full bg-white shadow transition-transform ${senior ? "translate-x-5" : ""}`} />
+                  </span>
+                  <span className="sr-only">{senior ? "On" : "Off"}</span>
+                </button>
+              </div>
+            </details>
+          </div>
+
+          <div className="sticky bottom-2 z-10">
+            <button type="button" className={`${primary} w-full shadow-lg`} onClick={begin}>
+              Start wave 1 ▶
+            </button>
+          </div>
         </section>
       )}
 
       {phase === "wave" && (
         <>
-          <section aria-label="This wave" className="rounded-xl border border-amber-300/40 bg-amber-300/5 p-3">
-            <p className="font-mono text-xs uppercase tracking-widest text-amber-300">
+          <section aria-label="This wave" className="flex flex-col gap-1">
+            <p className="text-[13px] font-medium text-amber-300">
               Wave {wave + 1} of {level.waves.length}
               {senior ? " · 🎓 Senior" : ""}
             </p>
-            <p className="text-lg font-semibold">{current.title}</p>
-            <p className="text-sm text-gray-300">{current.brief}</p>
-            <button type="button" onClick={() => setSheet(terms)} className="mt-1 text-sm text-sky-200 underline underline-offset-2">
-              📖 Terms in this level
+            <p className="text-xl font-semibold tracking-tight text-gray-50">{current.title}</p>
+            <p className="text-[15px] leading-relaxed text-gray-300">{current.brief}</p>
+            <button type="button" onClick={() => setSheet(terms)} className="self-start py-1 text-[13px] text-sky-300">
+              Terms in this level
             </button>
             {runPhase === "build" && (current.opens?.length ?? 0) > 0 && (
-              <p className="mt-1 text-sm text-sky-200">
+              <p className="text-[13px] text-sky-200">
                 New socket on the board: {current.opens?.map((id) => level.slots.find((s) => s.id === id)?.label).join(", ")}. Tap it to choose.
               </p>
             )}
           </section>
 
-          <section aria-label="Status" className="grid grid-cols-4 gap-2 text-center">
-            <div className={`rounded-lg p-2 ${left < 0 ? "bg-red-400/15" : "bg-white/5"}`}>
-              <p className="font-mono text-[11px] uppercase text-gray-400">{story ? "Cash" : "Coins"}</p>
-              <p className="font-mono text-sm" data-testid="coins">
+          <section aria-label="Status" className={`${group} grid grid-cols-4 divide-x divide-y-0 divide-white/10 text-center`}>
+            <div className={`px-2 py-2 ${left < 0 ? "bg-red-400/15" : ""}`}>
+              <p className="text-[11px] text-gray-400">{story ? "Cash" : "Coins"}</p>
+              <p className="font-mono text-[15px] text-gray-50" data-testid="coins">
                 ${left}
               </p>
             </div>
-            <div className="rounded-lg bg-white/5 p-2">
-              <p className="font-mono text-[11px] uppercase text-gray-400">Clock</p>
-              <p className="font-mono text-sm" data-testid="clock">
+            <div className="px-2 py-2">
+              <p className="text-[11px] text-gray-400">Clock</p>
+              <p className="font-mono text-[15px] text-gray-50" data-testid="clock">
                 0:{String(frame?.second ?? 0).padStart(2, "0")}
               </p>
             </div>
-            {(frame
-              ? story && run
+            {frame ? (
+              (story && run
                 ? [frame.gauges[0], { label: "Served", value: compact(run.frames.slice(0, frame.second + 1).reduce((sum, f) => sum + (f.served ?? 0), 0)) }]
                 : frame.gauges
-              : [{ label: "Goal", value: goalsOf(level)[0] }, { label: "", value: "" }]
-            ).slice(0, 2).map((gauge, i) => (
-              <div key={`${gauge.label}-${i}`} className={`rounded-lg p-2 ${gauge.bad ? "bg-red-400/15" : "bg-white/5"}`}>
-                <p className="font-mono text-[11px] uppercase text-gray-400">{gauge.label}</p>
-                <p className="truncate font-mono text-sm">{gauge.value}</p>
+              )
+                .slice(0, 2)
+                .map((gauge, i) => (
+                  <div key={`${gauge.label}-${i}`} className={`px-2 py-2 ${gauge.bad ? "bg-red-400/15" : ""}`}>
+                    <p className="text-[11px] text-gray-400">{gauge.label}</p>
+                    <p className="truncate font-mono text-[15px] text-gray-50">{gauge.value}</p>
+                  </div>
+                ))
+            ) : (
+              <div className="col-span-2 px-2 py-2">
+                <p className="text-[11px] text-gray-400">Goal</p>
+                <p className="text-[13px] leading-snug text-gray-50">{goalsOf(level)[0]}</p>
               </div>
-            ))}
+            )}
           </section>
           <div className="flex items-center gap-2 font-mono text-xs text-gray-400" aria-label="Health">
             <span aria-hidden="true">❤️</span>
@@ -967,10 +1144,28 @@ export function GamePlayer({ level, next }: { level: GameLevel; next?: NextLevel
                 kindOf={kindOf}
                 problems={problems}
                 broke={broke}
+                removable={removable}
+                connections={connections}
+                selectedConnection={linking}
                 onAdd={openPicker}
                 onRow={tapRow}
                 onPart={tapPart}
+                onRemove={takeOff}
+                onConnection={tapConnection}
               />
+              {editable && linking && (
+                <ConnectionPanel
+                  id={linking}
+                  canvas={canvas}
+                  loose={wiring.loose[CONNECTIONS.find((c) => c.id === linking)!.part]}
+                  left={left}
+                  removable={removable}
+                  onSet={(on) => edit((c) => secure(c, linking as ConnectionId, on))}
+                  onKind={(kind) => edit((c) => setKind(c, CONNECTIONS.find((x) => x.id === linking)!.part, kind))}
+                  onExplain={setSheet}
+                  onClose={() => setLinking(null)}
+                />
+              )}
               {editable && selected && (
                 <NodePanel
                   id={selected}
@@ -982,10 +1177,7 @@ export function GamePlayer({ level, next }: { level: GameLevel; next?: NextLevel
                   slots={settingsByPart[selected] ?? []}
                   board={board}
                   onMore={() => edit((c) => putIn(c, selected))}
-                  onLess={() => {
-                    if ((canvas.counts[selected] ?? 0) <= 1) setSelected(null);
-                    edit((c) => unplace(c, selected));
-                  }}
+                  onLess={() => takeOff(selected)}
                   onMove={() => setMoving((m) => !m)}
                   onKind={(kind) => edit((c) => setKind(c, selected, kind))}
                   onPick={(slot) => setPicking((p) => (p === slot ? null : slot))}
@@ -998,7 +1190,7 @@ export function GamePlayer({ level, next }: { level: GameLevel; next?: NextLevel
               )}
               {editable && openHere.length > 0 && (
                 <section aria-label="Design decisions" className="flex flex-col gap-2">
-                  <h2 className="text-sm font-medium uppercase tracking-widest text-gray-400">Decisions</h2>
+                  <h2 className="text-[13px] font-semibold text-gray-400">Decisions</h2>
                   <div className="flex flex-wrap gap-2">
                     {openHere.map((slot) => {
                       const option = chosenOption(level, board, slot.id);
@@ -1050,6 +1242,8 @@ export function GamePlayer({ level, next }: { level: GameLevel; next?: NextLevel
               withKinds={story}
               kindOf={(part) => kindOf(part)}
               onAdd={addPart}
+              removable={story ? removable : (id) => (board.bought[id] ?? 0) > 0}
+              onRemove={(id) => (story ? takeOff(id) : remove(id))}
               onExplain={setSheet}
               onClose={() => setAdding(null)}
             />
@@ -1070,15 +1264,15 @@ export function GamePlayer({ level, next }: { level: GameLevel; next?: NextLevel
             <>
               {tray.fresh.length > 0 && (
                 <section aria-label="New parts" className="flex flex-col gap-2">
-                  <h2 className="text-sm font-medium uppercase tracking-widest text-gray-400">New {story ? "this level" : "this wave"}</h2>
+                  <h2 className="text-[13px] font-semibold text-gray-400">New {story ? "this level" : "this wave"}</h2>
                   <div className="flex flex-wrap gap-2">
                     {tray.fresh.filter((id) => kit.parts[id]).map((id) => (
                       <button
                         key={id}
                         type="button"
-                        onClick={() => openPicker(story ? homeRow(id) : kit.parts[id].tier)}
+                        onClick={() => (story && connectionOf(id) ? tapConnection(connectionOf(id)!.id) : openPicker(story ? homeRow(id) : kit.parts[id].tier))}
                         aria-label={`Find ${kit.parts[id].name}`}
-                        className="flex items-center gap-1 rounded-full border border-amber-300/50 bg-amber-300/10 px-3 py-1 text-xs text-amber-100"
+                        className="flex items-center gap-1 rounded-full bg-white/10 px-3 py-1.5 text-[13px] text-gray-100 active:bg-white/20"
                       >
                         <span aria-hidden="true">{kit.parts[id].icon}</span>
                         {kit.parts[id].name}
@@ -1102,7 +1296,7 @@ export function GamePlayer({ level, next }: { level: GameLevel; next?: NextLevel
                   )}
                 </section>
               )}
-              <div className="sticky bottom-2 z-10 flex items-center gap-3 rounded-2xl border border-white/15 bg-gray-950/95 p-2 shadow-lg backdrop-blur">
+              <div className="sticky bottom-2 z-10 flex items-center gap-3 rounded-[22px] bg-gray-900/80 p-2 shadow-2xl ring-1 ring-white/10 backdrop-blur-xl">
                 <div className="flex flex-col px-2 font-mono">
                   <span className="text-[10px] uppercase text-gray-400">{story ? "Cash" : "Coins"}</span>
                   <span className={`text-sm ${left < 0 ? "text-red-200" : "text-amber-200"}`}>${left}</span>
@@ -1168,7 +1362,7 @@ export function GamePlayer({ level, next }: { level: GameLevel; next?: NextLevel
 
       {phase === "quiz" && (
         <section className={card} aria-label="Quiz">
-          <p className="font-mono text-xs uppercase tracking-widest text-amber-300">
+          <p className="text-[13px] text-amber-300 font-medium">
             Question {question + 1} of {level.quiz.length} · get {Math.ceil(level.quiz.length * QUIZ_PASS)} right to clear
           </p>
           <p className="text-lg font-medium">{level.quiz[question].prompt}</p>
@@ -1248,7 +1442,7 @@ export function GamePlayer({ level, next }: { level: GameLevel; next?: NextLevel
             </tbody>
           </table>
           <p className="text-sm text-gray-300">
-            <span className="font-mono text-xs uppercase tracking-widest text-gray-400">Remember </span>
+            <span className="text-[13px] text-gray-400 font-medium">Remember </span>
             {level.takeaway}
           </p>
           {monthly && (

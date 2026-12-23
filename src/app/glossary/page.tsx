@@ -26,7 +26,7 @@ export default function GlossaryPage() {
       </header>
       {groups.map((group) => (
         <section key={group.id} className="flex flex-col gap-3" aria-label={group.name}>
-          <h2 className="text-sm font-medium uppercase tracking-widest text-gray-400">{group.name}</h2>
+          <h2 className="text-[13px] font-medium text-gray-400">{group.name}</h2>
           {glossary
             .filter((t) => t.group === group.id)
             .map((t) => (

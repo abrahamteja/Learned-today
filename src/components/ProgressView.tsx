@@ -15,7 +15,7 @@ export interface ProgressLevel {
 function Stat({ label, value, note }: { label: string; value: string; note?: string }) {
   return (
     <div className="flex flex-col rounded-xl border border-white/10 bg-white/5 p-3">
-      <span className="font-mono text-xs uppercase tracking-widest text-gray-400">{label}</span>
+      <span className="text-[13px] text-gray-400 font-medium">{label}</span>
       <span className="mt-1 text-2xl font-semibold">{value}</span>
       {note && <span className="text-xs text-gray-400">{note}</span>}
     </div>
@@ -47,7 +47,7 @@ export function ProgressView({ levels }: { levels: ProgressLevel[] }) {
       </section>
 
       <section className="flex flex-col gap-2">
-        <h2 className="text-sm font-medium uppercase tracking-widest text-gray-400">Recent levels</h2>
+        <h2 className="text-[13px] font-medium text-gray-400">Recent levels</h2>
         {recent.length === 0 ? (
           <p className="text-sm text-gray-400">
             Nothing yet.{" "}
@@ -118,7 +118,7 @@ function Backup() {
 
   return (
     <section className="flex flex-col gap-2">
-      <h2 className="text-sm font-medium uppercase tracking-widest text-gray-400">Move to another device</h2>
+      <h2 className="text-[13px] font-medium text-gray-400">Move to another device</h2>
       <p className="text-sm text-gray-400">
         Copy a backup code here and paste it there. Nothing is lost: each level keeps its better score.
       </p>

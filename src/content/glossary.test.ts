@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { homeRow, rowLabel } from "@/game/canvas";
+import { connectionOf, homeRow, rowLabel } from "@/game/canvas";
 import { kitFor } from "@/game/play";
 import { glossary, getTerm, termsIn } from "./glossary";
 import { cluesFor, levelTerms, partTerms, slotTerms } from "./hints";
@@ -42,9 +42,14 @@ describe("hints", () => {
         const [first, second] = cluesFor(level);
         const kit = kitFor(level);
         for (const [id, count] of Object.entries(parBuilds[level.id])) {
-          expect(second).toContain(`${kit.parts[id].name} ×${count}`);
-          // Story clues name the part of the flow where each part goes; the practice worlds name their tiers.
-          const where = level.engine === "story" ? rowLabel(homeRow(id)) : kit.tiers.find((t) => t.id === kit.parts[id].tier)!.label;
+          const link = level.engine === "story" ? connectionOf(id) : undefined;
+          expect(second).toContain(link ? `${link.on} on the ${link.label.toLowerCase()}` : `${kit.parts[id].name} ×${count}`);
+          // Story clues name the part of the flow where each part goes, or the connection it's set on; the practice worlds name their tiers.
+          const where = link
+            ? link.label.toLowerCase()
+            : level.engine === "story"
+              ? rowLabel(homeRow(id))
+              : kit.tiers.find((t) => t.id === kit.parts[id].tier)!.label;
           expect(first).toContain(where);
         }
       });

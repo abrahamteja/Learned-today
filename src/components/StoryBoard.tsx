@@ -10,9 +10,9 @@ import type { Kit, Slot, TierState } from "@/game/types";
 // the wrong place, or the run breaks, the message sits on the row where it happened.
 
 const rowStyle: Record<TierState, string> = {
-  missing: "border-white/10 bg-white/[0.02]",
-  idle: "border-white/15 bg-white/5",
-  ok: "border-emerald-400/60 bg-emerald-400/5",
+  missing: "border-transparent bg-white/[0.03]",
+  idle: "border-transparent bg-white/[0.06]",
+  ok: "border-emerald-400/50 bg-emerald-400/[0.06]",
   hot: "border-amber-300/80 bg-amber-300/10",
   over: "border-red-400 bg-red-400/10 shake",
 };
@@ -54,13 +54,37 @@ export interface StoryBoardProps {
   problems: Record<string, string[]>;
   /** Where the last run broke, and why. */
   broke?: { row: string; text: string };
+  /** Whether one copy of a part can come off now. */
+  removable: (id: string) => boolean;
+  /** Security on the connections between parts, like HTTPS on the customers' connection. */
+  connections: ConnectionView[];
+  /** The connection whose settings are open. */
+  selectedConnection: string | null;
   onAdd: (row: string) => void;
   onRow: (row: string) => void;
   onPart: (id: string) => void;
+  onRemove: (id: string) => void;
+  onConnection: (id: string) => void;
+}
+
+export interface ConnectionView {
+  id: string;
+  label: string;
+  /** Secured. */
+  on: boolean;
+  /** What it reads as: "HTTPS" or "Plain HTTP". */
+  text: string;
+  /** The technology it runs, when secured. */
+  kind?: string;
+  /** Why it's secured but doing nothing. */
+  loose?: string;
+  /** Running a level: lit while traffic flows. */
+  shown: boolean;
 }
 
 export function StoryBoard(props: StoryBoardProps) {
-  const { kit, canvas, wiring, editable, running, state, alive, meters, staleMeters, selected, moving, settings, unset, kindOf, problems, broke, onAdd, onRow, onPart } = props;
+  const { kit, canvas, wiring, editable, running, state, alive, meters, staleMeters, selected, moving, settings, unset, kindOf, problems, broke } = props;
+  const { removable, connections, selectedConnection, onAdd, onRow, onPart, onRemove, onConnection } = props;
   const choosingRow = editable && moving && selected !== null;
   const what = selected ? kit.parts[selected]?.name : "";
 
@@ -77,21 +101,21 @@ export function StoryBoard(props: StoryBoardProps) {
     const meter = meters?.[row.id];
     const issues = running ? [] : (problems[row.id] ?? []);
     return (
-      <div className={`rounded-xl border p-3 transition-colors ${rowStyle[tone]}`} data-testid={`tier-${row.id}`} data-state={tone}>
-        <div className="mb-2 flex items-center justify-between gap-2">
-          <p className="font-mono text-[11px] uppercase tracking-widest text-gray-400">{row.label}</p>
+      <div className={`rounded-2xl border p-3 transition-colors ${rowStyle[tone]}`} data-testid={`tier-${row.id}`} data-state={tone}>
+        <div className="flex min-h-8 items-center justify-between gap-2">
+          <p className="text-[13px] font-semibold text-gray-300">{row.label}</p>
           {editable && !choosingRow && (
             <button
               type="button"
               onClick={() => onAdd(row.id)}
               aria-label={`Add to ${row.label}`}
-              className="rounded-full border border-emerald-300/60 bg-emerald-300/10 px-3 py-1 text-xs font-medium text-emerald-100 active:bg-emerald-300/25"
+              className="-mr-1 rounded-lg px-2 py-1.5 text-[15px] font-medium text-emerald-300 active:bg-white/10"
             >
               ＋ Add
             </button>
           )}
         </div>
-        <div className="flex flex-wrap gap-2">
+        <div className={`flex flex-wrap gap-2 ${ids.length > 0 || choosingRow ? "mt-2" : ""}`}>
           {ids.map((id) => {
             const part = kit.parts[id];
             const count = canvas.counts[id] ?? 0;
@@ -101,15 +125,15 @@ export function StoryBoard(props: StoryBoardProps) {
             const down = running && working < count;
             const kind = kindOf(id);
             return (
+              <span key={id} className="flex items-stretch">
               <button
-                key={id}
                 type="button"
                 data-testid={`part-${id}`}
                 aria-label={`${part.name}${kind ? ` (${kind.name})` : ""}${count > 1 ? ` ×${count}` : ""}${loose ? ", not working" : ""}`}
                 aria-pressed={selected === id}
                 disabled={!editable || choosingRow}
                 onClick={() => onPart(id)}
-                className={`pop flex items-center gap-1 rounded-lg border px-2 py-1 text-left text-sm ${
+                className={`pop flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-left text-[15px] ${
                   down ? "border-red-400/60 bg-red-400/20 text-red-100" : loose && !running ? "border-dashed border-amber-300/70 bg-amber-300/5" : "border-transparent bg-white/10"
                 } ${selected === id ? "ring-2 ring-sky-300" : ""}`}
               >
@@ -126,6 +150,17 @@ export function StoryBoard(props: StoryBoardProps) {
                   </span>
                 )}
               </button>
+              {editable && !choosingRow && removable(id) && (
+                <button
+                  type="button"
+                  onClick={() => onRemove(id)}
+                  aria-label={count > 1 ? `Take one ${part.name} off` : `Take ${part.name} off`}
+                  className="-ml-1 rounded-r-lg border border-l-0 border-white/10 bg-white/5 px-2 text-sm text-gray-300 active:bg-red-400/30"
+                >
+                  ×
+                </button>
+              )}
+              </span>
             );
           })}
           {choosingRow && (
@@ -138,7 +173,7 @@ export function StoryBoard(props: StoryBoardProps) {
               Move here
             </button>
           )}
-          {ids.length === 0 && !choosingRow && <span className="text-sm text-gray-500">{editable ? "Empty: tap ＋ Add" : "Empty"}</span>}
+          {ids.length === 0 && !choosingRow && <span className="sr-only">Empty</span>}
         </div>
         {issues.length > 0 && (
           <ul className="mt-2 flex flex-col gap-1 text-xs text-amber-100" data-testid={`problems-${row.id}`}>
@@ -162,11 +197,41 @@ export function StoryBoard(props: StoryBoardProps) {
     );
   }
 
+  function connectionView(id: string) {
+    const c = connections.find((x) => x.id === id);
+    if (!c || !c.shown) return null;
+    return (
+      <div className="flex flex-col items-center gap-1 py-1">
+        <button
+          type="button"
+          disabled={!editable || choosingRow}
+          onClick={() => onConnection(c.id)}
+          aria-pressed={selectedConnection === c.id}
+          aria-label={`${c.label}: ${c.text}`}
+          data-testid={`link-${c.id}`}
+          className={`flex items-center gap-2 rounded-full border px-3 py-1 text-xs ${
+            c.on && !c.loose ? "border-emerald-300/70 bg-emerald-300/10 text-emerald-100" : "border-dashed border-amber-300/70 bg-amber-300/5 text-amber-100"
+          } ${selectedConnection === c.id ? "ring-2 ring-sky-300" : ""}`}
+        >
+          <span aria-hidden="true">{c.on ? "🔒" : "🔓"}</span>
+          <span className="text-gray-300">{c.label}:</span>
+          <span className="font-medium">
+            {c.text}
+            {c.kind ? ` · ${c.kind}` : ""}
+          </span>
+          {editable && <span className="text-gray-400">✎</span>}
+        </button>
+        {c.loose && !running && <p className="text-center text-xs text-amber-100">⚠️ {c.loose}</p>}
+      </div>
+    );
+  }
+
   const flow = FLOW_ROWS.filter((row) => row.id !== "ops");
   const ops = FLOW_ROWS.find((row) => row.id === "ops")!;
   return (
     <section aria-label="Your system" className="flex flex-col items-stretch">
-      <div className="rounded-xl border border-white/15 bg-white/5 p-2 text-center text-sm text-gray-300">👥 Users</div>
+      <div className="rounded-2xl bg-white/[0.06] p-2.5 text-center text-[15px] text-gray-300">👥 Your customers</div>
+      {connectionView("customer")}
       {flow.map((row) => {
         const tone = state?.[row.id] ?? "idle";
         return (
@@ -181,10 +246,11 @@ export function StoryBoard(props: StoryBoardProps) {
               )}
             </div>
             {rowView(row)}
+            {row.id === "app" && connectionView("services")}
           </div>
         );
       })}
-      <p className="mt-3 mb-1 text-center font-mono text-[11px] uppercase tracking-widest text-gray-500">Watching all of it</p>
+      <p className="mt-4 mb-1.5 text-center text-[13px] text-gray-500">Watching all of it</p>
       {rowView(ops)}
     </section>
   );

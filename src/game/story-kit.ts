@@ -7,10 +7,10 @@ type StoryPart = PartDef & { review?: string };
 
 const parts: StoryPart[] = [
   // Security
-  { id: "tls", name: "HTTPS certificate", tier: "secure", cost: 20, icon: "🔒", blurb: "Encrypts traffic between customers and your servers", review: "customers send passwords and card numbers in plain text. Add HTTPS." },
+  { id: "tls", name: "HTTPS certificate", tier: "secure", cost: 20, icon: "🔒", blurb: "Encrypts traffic between customers and your servers", review: "customers send passwords and card numbers in plain text. Turn on HTTPS on the customer connection." },
   { id: "secrets", name: "Secrets manager", tier: "secure", cost: 40, icon: "🗝️", blurb: "Keeps passwords and API keys out of the code", review: "your database password and payment key sit in the code. Use a secrets manager." },
   { id: "waf", name: "Web firewall", tier: "secure", cost: 50, icon: "🧱", blurb: "WAF: drops bot floods and known attack patterns at the edge", review: "a public shop with no web firewall will be scraped and attacked. Add a WAF." },
-  { id: "mesh", name: "Service mesh", tier: "secure", cost: 80, icon: "🕸️", blurb: "mTLS between services: every call is encrypted and proves who's calling", review: "services talk in plain text and trust anyone inside the network. Add mTLS." },
+  { id: "mesh", name: "Service mesh", tier: "secure", cost: 80, icon: "🕸️", blurb: "mTLS between services: every call is encrypted and proves who's calling", review: "services talk in plain text and trust anyone inside the network. Turn on mTLS between services." },
   // Logs and alerts
   { id: "logs", name: "Logging", tier: "watch", cost: 20, icon: "📜", blurb: "A searchable record of every request and error", review: "there are no logs, so when something breaks nobody can tell why." },
   { id: "alerts", name: "Alerts", tier: "watch", cost: 30, icon: "🚨", blurb: "Uptime checks that page someone within a second of errors rising", review: "nothing tells you the site is down. Customers will, hours later." },
